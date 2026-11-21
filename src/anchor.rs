@@ -4,9 +4,9 @@
 //! offset  bytes  field
 //! 0       4      "MYCY"
 //! 4       1      format (2)
-//! 5       1      flags: bit 0 = hash-only; bit 1 is kept for outside anchors (a hash another
-//!                tool hands over, such as Irie's sidebar head) and bit 2 for compression; the
-//!                rest are 0
+//! 5       1      flags: bit 0 = hash-only; bit 1 = outside, a hash another tool hands over
+//!                (such as Irie's zen head), with bit 0 and no parent; bit 2 is kept for
+//!                compression; the rest are 0
 //! 6       2      chunk index i, big-endian, from 0
 //! 8       2      chunk count n
 //! 10      64     version hash, SHA-512
@@ -20,6 +20,9 @@
 //! lists the others; transaction hashes are known before sending, so it can. And since a nonce is
 //! mined only after every nonce before it, a mined head means every chunk is on the chain.
 //!
+//! An outside anchor is one transaction holding the header alone: its version field is the other
+//! tool's SHA-512 hash, and nothing else of it goes on the chain.
+//!
 //! Format 1 (keccak-256 names, 32-byte fields) was never put on a chain, so only format 2 is read.
 
 use crate::{Result, bail};
@@ -27,6 +30,8 @@ use crate::{Result, bail};
 pub const MAGIC: [u8; 4] = *b"MYCY";
 pub const FORMAT: u8 = 2;
 pub const HASH_ONLY: u8 = 0x01;
+/// Another tool's hash, not a Mycylic version: always with [`HASH_ONLY`], and with no parent.
+pub const OUTSIDE: u8 = 0x02;
 /// Bytes before the chunk list and payload.
 pub const HEADER: usize = 138;
 /// Payload bytes per transaction: under the 128 KiB that geth's and reth's pools take, with room
@@ -48,8 +53,25 @@ pub struct Chunk {
 }
 
 impl Chunk {
+    /// An outside anchor: `hash` (such as Irie's zen head) and nothing else.
+    pub fn outside(hash: [u8; 64]) -> Chunk {
+        Chunk {
+            flags: HASH_ONLY | OUTSIDE,
+            index: 0,
+            count: 1,
+            version: hash,
+            parent: None,
+            earlier: Vec::new(),
+            payload: Vec::new(),
+        }
+    }
+
     pub fn hash_only(&self) -> bool {
         self.flags & HASH_ONLY != 0
+    }
+
+    pub fn is_outside(&self) -> bool {
+        self.flags & OUTSIDE != 0
     }
 
     pub fn is_head(&self) -> bool {
@@ -83,7 +105,7 @@ impl Chunk {
             );
         }
         let flags = data[5];
-        if flags & !HASH_ONLY != 0 {
+        if flags & !(HASH_ONLY | OUTSIDE) != 0 {
             bail!("unknown Mycylic flags {flags:#04x}");
         }
         let index = u16::from_be_bytes([data[6], data[7]]);
@@ -122,6 +144,9 @@ impl Chunk {
         };
         if c.hash_only() && (count != 1 || !c.payload.is_empty()) {
             bail!("a hash-only anchor is one transaction with no payload");
+        }
+        if c.is_outside() && (!c.hash_only() || c.parent.is_some()) {
+            bail!("an outside anchor is hash-only and has no parent");
         }
         if !c.hash_only() && c.payload.is_empty() {
             bail!("chunk {index} of {count} carries no payload");
@@ -248,6 +273,29 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert!(h[0].hash_only() && h[0].payload.is_empty());
         assert_eq!(Chunk::decode(&h[0].encode()).unwrap(), h[0]);
+    }
+
+    #[test]
+    fn an_outside_anchor_is_the_header_alone() {
+        let c = Chunk::outside([5; 64]);
+        let b = c.encode();
+        assert_eq!(b.len(), HEADER);
+        assert_eq!(&b[4..10], &[2, 0x03, 0, 0, 0, 1]);
+        assert_eq!(&b[10..74], &[5; 64]);
+        assert_eq!(&b[74..], &[0; 64]);
+        let back = Chunk::decode(&b).unwrap();
+        assert!(back.is_outside() && back.hash_only() && back.is_head());
+        assert_eq!(back, c);
+
+        let mut no_hash_only = b.clone();
+        no_hash_only[5] = OUTSIDE;
+        assert!(Chunk::decode(&no_hash_only).is_err());
+        let mut with_parent = b.clone();
+        with_parent[100] = 1;
+        assert!(Chunk::decode(&with_parent).is_err());
+        let mut compressed = b.clone();
+        compressed[5] |= 0x04;
+        assert!(Chunk::decode(&compressed).is_err());
     }
 
     #[test]

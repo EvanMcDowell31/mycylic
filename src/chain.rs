@@ -1,4 +1,5 @@
-//! Putting a version on the test network, and rebuilding it from chain data alone.
+//! Putting a version, or another tool's hash, on the test network, and reading it back from chain
+//! data alone.
 
 use std::time::Duration;
 
@@ -40,14 +41,38 @@ pub struct Job<'a> {
 /// Sends a version to `net` from the testnet key, to itself with zero value, and waits until
 /// every transaction is mined. Returns what to record beside the version.
 pub async fn publish(rpc: &Rpc, net: &Network, key: &TestnetKey, job: Job<'_>) -> Result<Anchor> {
-    check_chain(rpc, net).await?;
     if canon::hash_hex(job.canonical) != job.hash {
         bail!("these bytes are not version {}", job.hash);
     }
-    let from = key.address();
     let version = eth::hash64(job.hash)?;
     let parent = job.parent.map(eth::hash64).transpose()?;
-    let mut chunks = anchor::plan(version, parent, job.canonical, job.hash_only)?;
+    let chunks = anchor::plan(version, parent, job.canonical, job.hash_only)?;
+    let mode = if job.hash_only { "hash-only" } else { "full" };
+    send(rpc, net, key, chunks, mode).await
+}
+
+/// Puts another tool's SHA-512 hash on `net`, and nothing else: one transaction holding the
+/// calldata header alone (see [`Chunk::outside`]).
+pub async fn anchor_outside(
+    rpc: &Rpc,
+    net: &Network,
+    key: &TestnetKey,
+    hash: [u8; 64],
+) -> Result<Anchor> {
+    send(rpc, net, key, vec![Chunk::outside(hash)], "outside").await
+}
+
+/// Signs every chunk with consecutive nonces, checks the key can pay for them all, sends them in
+/// order and waits for each to be mined.
+async fn send(
+    rpc: &Rpc,
+    net: &Network,
+    key: &TestnetKey,
+    mut chunks: Vec<Chunk>,
+    mode: &str,
+) -> Result<Anchor> {
+    check_chain(rpc, net).await?;
+    let from = key.address();
     let n = chunks.len();
 
     let nonce = rpc.nonce(from).await?;
@@ -93,7 +118,7 @@ pub async fn publish(rpc: &Rpc, net: &Network, key: &TestnetKey, job: Job<'_>) -
     let have = rpc.balance(from).await?;
     if have < need {
         bail!(
-            "{from} holds {} ETH on {}, and publishing this needs up to {} ETH: fund it from a \
+            "{from} holds {} ETH on {}, and sending this needs up to {} ETH: fund it from a \
              Base Sepolia faucet first",
             eth_amount(have),
             net.name,
@@ -133,7 +158,7 @@ pub async fn publish(rpc: &Rpc, net: &Network, key: &TestnetKey, job: Job<'_>) -
     Ok(Anchor {
         network: net.name.into(),
         chain_id: net.chain_id,
-        mode: if job.hash_only { "hash-only" } else { "full" }.into(),
+        mode: mode.into(),
         txs,
         from: from.checksum(),
         block: Some(block),
@@ -164,9 +189,12 @@ fn eth_amount(wei: u128) -> String {
 /// What the chain alone says a version is.
 #[derive(Debug)]
 pub struct Rebuilt {
+    /// `0x`-hex for a Mycylic version; `sha512:` for another tool's hash.
     pub hash: String,
     pub parent: Option<String>,
     pub hash_only: bool,
+    /// Another tool's hash, not a Mycylic version.
+    pub outside: bool,
     /// The canonical bytes, hash checked; None for a hash-only anchor.
     pub bytes: Option<Vec<u8>>,
     pub from: Address,
@@ -209,7 +237,12 @@ pub async fn fetch(rpc: &Rpc, net: &Network, head: &str) -> Result<Rebuilt> {
         }
         chunks.push(Chunk::decode(&t.input).context(|| h.clone())?);
     }
-    let hash = format!("0x{}", hex::encode(c.version));
+    let outside = c.is_outside();
+    let hash = if outside {
+        format!("sha512:{}", hex::encode(c.version))
+    } else {
+        format!("0x{}", hex::encode(c.version))
+    };
     let parent = c.parent.map(|p| format!("0x{}", hex::encode(p)));
     let hash_only = c.hash_only();
     chunks.push(c);
@@ -232,6 +265,7 @@ pub async fn fetch(rpc: &Rpc, net: &Network, head: &str) -> Result<Rebuilt> {
         hash,
         parent,
         hash_only,
+        outside,
         bytes,
         from: tx.from,
         txs,
@@ -243,8 +277,8 @@ pub async fn fetch(rpc: &Rpc, net: &Network, head: &str) -> Result<Rebuilt> {
 /// its transactions was mined and succeeded.
 pub async fn verify(rpc: &Rpc, net: &Network, hash: &str, local: &[u8], a: &Anchor) -> Result<()> {
     let r = fetch(rpc, net, a.head()).await?;
-    if r.hash != hash {
-        bail!("{} carries version {}, not {hash}", a.head(), r.hash);
+    if r.hash != hash || r.outside {
+        bail!("{} carries {}, not version {hash}", a.head(), r.hash);
     }
     if r.txs != a.txs {
         bail!("the chain lists other chunks than the ones recorded for {hash}");
@@ -254,7 +288,28 @@ pub async fn verify(rpc: &Rpc, net: &Network, hash: &str, local: &[u8], a: &Anch
     {
         bail!("the graph on the chain differs from the one in this store");
     }
-    for h in &r.txs {
+    mined_ok(rpc, net, &r.txs).await
+}
+
+/// Checks that a recorded outside anchor carries `name` (a `sha512:` name), and that its
+/// transaction was mined and succeeded.
+pub async fn verify_outside(rpc: &Rpc, net: &Network, name: &str, a: &Anchor) -> Result<()> {
+    let r = fetch(rpc, net, a.head()).await?;
+    if !r.outside || r.hash != name {
+        bail!(
+            "{} carries {}, not the outside hash {name}",
+            a.head(),
+            r.hash
+        );
+    }
+    if r.txs != a.txs {
+        bail!("the chain lists other transactions than the ones recorded for {name}");
+    }
+    mined_ok(rpc, net, &r.txs).await
+}
+
+async fn mined_ok(rpc: &Rpc, net: &Network, txs: &[String]) -> Result<()> {
+    for h in txs {
         match rpc.receipt(h).await? {
             Some(rc) if rc.ok => {}
             Some(_) => bail!("{h} failed on {}", net.name),

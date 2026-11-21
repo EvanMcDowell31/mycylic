@@ -4,7 +4,9 @@
 //! - `refs/<name>`: a version hash and a newline.
 //! - `anchors/<hash>.json`: where a version was put on-chain. That is learned after hashing, so it
 //!   lives beside the version, never inside it.
-//! - `HEAD`: the name of the ref the last `token` run moved.
+//! - `anchors/outside/<hex>.json`: where another tool's hash (a `sha512:` name, such as Irie's zen
+//!   head) was put on-chain by `mycylic anchor`.
+//! - `HEAD`: the name of the ref the last `token` or `import` run moved.
 
 use std::fs;
 use std::io::Write;
@@ -14,6 +16,23 @@ use serde::{Deserialize, Serialize};
 
 use crate::graph::{Version, is_hash};
 use crate::{Context, Result, bail, canon, time};
+
+/// Anchors kept in one file, oldest first.
+fn read_anchors(path: &Path) -> Result<Vec<Anchor>> {
+    match fs::read(path) {
+        Ok(b) => serde_json::from_slice(&b).context(|| format!("reading {}", path.display())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e).context(|| format!("reading {}", path.display())),
+    }
+}
+
+/// Adds an anchor to a file, replacing one with the same head.
+fn add_to(path: &Path, a: Anchor) -> Result<()> {
+    let mut all = read_anchors(path)?;
+    all.retain(|x| x.head() != a.head());
+    all.push(a);
+    write_atomic(path, &serde_json::to_vec_pretty(&all)?)
+}
 
 /// One time a version was put on a chain.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -190,23 +209,37 @@ impl Store {
 
     /// Where a version was put on-chain, oldest first.
     pub fn anchors(&self, hash: &str) -> Result<Vec<Anchor>> {
-        let path = self.root.join("anchors").join(format!("{hash}.json"));
-        match fs::read(&path) {
-            Ok(b) => serde_json::from_slice(&b).context(|| format!("reading {}", path.display())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(e).context(|| format!("reading {}", path.display())),
+        if !is_hash(hash) {
+            bail!("{hash:?} is not a version hash");
         }
+        read_anchors(&self.root.join("anchors").join(format!("{hash}.json")))
+    }
+
+    fn outside_path(&self, name: &str) -> Result<PathBuf> {
+        match name.strip_prefix("sha512:") {
+            Some(hex) if canon::is_digest(name) => Ok(self
+                .root
+                .join("anchors")
+                .join("outside")
+                .join(format!("{hex}.json"))),
+            _ => bail!("{name:?} is not a sha512: name"),
+        }
+    }
+
+    /// Where another tool's hash (a `sha512:` name) was put on-chain, oldest first.
+    pub fn outside_anchors(&self, name: &str) -> Result<Vec<Anchor>> {
+        read_anchors(&self.outside_path(name)?)
+    }
+
+    pub fn add_outside_anchor(&self, name: &str, a: Anchor) -> Result<()> {
+        add_to(&self.outside_path(name)?, a)
     }
 
     pub fn add_anchor(&self, hash: &str, a: Anchor) -> Result<()> {
         if !is_hash(hash) {
             bail!("{hash:?} is not a version hash");
         }
-        let mut all = self.anchors(hash)?;
-        all.retain(|x| x.head() != a.head());
-        all.push(a);
-        let path = self.root.join("anchors").join(format!("{hash}.json"));
-        write_atomic(&path, &serde_json::to_vec_pretty(&all)?)
+        add_to(&self.root.join("anchors").join(format!("{hash}.json")), a)
     }
 
     /// A version and its ancestors, newest first, as far back as this store holds them.
@@ -383,6 +416,22 @@ mod tests {
         };
         s.add_anchor(&a, anchor.clone()).unwrap();
         s.add_anchor(&a, anchor.clone()).unwrap();
+        assert_eq!(s.anchors(&a).unwrap(), std::slice::from_ref(&anchor));
+
+        // Another tool's hash keeps its own list, apart from the versions.
+        let outside = canon::digest(b"zen");
+        let o = Anchor {
+            mode: "outside".into(),
+            ..anchor.clone()
+        };
+        assert!(s.outside_anchors(&outside).unwrap().is_empty());
+        s.add_outside_anchor(&outside, o.clone()).unwrap();
+        assert_eq!(s.outside_anchors(&outside).unwrap(), [o]);
+        assert!(s.add_outside_anchor("sha512:12", anchor.clone()).is_err());
+        assert!(
+            s.outside_anchors(&a).is_err(),
+            "a version hash is not a sha512: name"
+        );
         assert_eq!(s.anchors(&a).unwrap(), [anchor]);
         assert_eq!(
             s.bytes(&a).unwrap(),

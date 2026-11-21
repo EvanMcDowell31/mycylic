@@ -9,8 +9,9 @@ use std::time::Duration;
 
 use crate::baserpc;
 use crate::blockscout::{self, Blockscout};
+use crate::canon;
 use crate::chain;
-use crate::eth::Address;
+use crate::eth::{self, Address};
 use crate::graph::{self, Version};
 use crate::key::TestnetKey;
 use crate::network::{BASE_SEPOLIA, Network};
@@ -35,15 +36,19 @@ usage:
       Serve the viewer on 127.0.0.1, or write it to one self-contained page.
   mycylic publish <ref> [--network base-sepolia] [--hash-only] [--again]
       Put a version on the test network: the whole graph, or only its hash.
+  mycylic anchor <sha512:HEX> [--network base-sepolia] [--again]
+      Put another tool's SHA-512 name, such as zen's newest version, on the test network: that
+      hash and nothing else.
   mycylic fetch <tx-hash> [--network base-sepolia] [--name REF]
       Rebuild a version from chain data alone and check its hash.
-  mycylic verify [<ref>]
-      Check that a version's recorded transactions carry its hash.
+  mycylic verify [<ref> | <sha512:HEX>]
+      Check that a version's (or an anchored hash's) recorded transactions carry it.
   mycylic address
       Print the testnet address, making its key on first use.
 
 A <ref> is a ref name, a version hash, or the start of one (0x and six or more hex digits).
-For tests and other endpoints: --api URL (token), --rpc URL (token on base, publish, fetch, verify).
+For tests and other endpoints: --api URL (token), --rpc URL (token on base, publish, anchor,
+fetch, verify).
 ";
 
 /// Where a run reads and writes: the working directory (for `.mycylic/`) and the key's folder,
@@ -140,6 +145,7 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
         "view" => view(rest, env, out).await,
         "address" => address(rest, env, out),
         "publish" => publish(rest, env, out).await,
+        "anchor" => anchor(rest, env, out).await,
         "fetch" => fetch(rest, env, out).await,
         "verify" => verify(rest, env, out).await,
         "help" | "-h" | "--help" => Ok(out.write_all(USAGE.as_bytes())?),
@@ -547,6 +553,65 @@ async fn publish(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     Ok(())
 }
 
+/// Reads a `sha512:` name, in either case, as Irie writes them.
+fn outside_name(given: &str) -> Result<String> {
+    let name = given.to_ascii_lowercase();
+    if canon::is_digest(&name) {
+        return Ok(name);
+    }
+    if graph::is_hash(&name) {
+        bail!(
+            "{given} is a Mycylic version's name: `mycylic publish --hash-only` puts that \
+             on-chain, with its parent"
+        );
+    }
+    bail!(
+        "{given:?} is not a SHA-512 name: anchor takes sha512: and 128 hex digits, as \
+         `irie ctl zen log --json` and `mycylic import irie-zen` print them"
+    )
+}
+
+async fn anchor(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["network", "rpc"], &["again"])?;
+    f.at_most(1)?;
+    let given = f
+        .pos
+        .first()
+        .context(|| format!("anchor needs a sha512: name\n\n{USAGE}"))?;
+    let name = outside_name(given)?;
+    let net = Network::by_name(f.val("network").unwrap_or(BASE_SEPOLIA.name))?;
+    let store = env.store();
+    if !f.on("again")
+        && let Some(a) = store
+            .outside_anchors(&name)?
+            .into_iter()
+            .find(|a| a.network == net.name)
+    {
+        writeln!(
+            out,
+            "{name} is already on {}: {}",
+            net.name,
+            net.tx_url(a.head())
+        )?;
+        writeln!(out, "  (--again sends it once more)")?;
+        return Ok(());
+    }
+    let key = TestnetKey::load(&env.config_dir)?;
+    let rpc = rpc_for(f.val("rpc"), net)?;
+    eprintln!(
+        "anchoring {name} on {} from {}: the hash, and nothing else",
+        net.name,
+        key.address()
+    );
+    let hash = eth::hash64(&format!("0x{}", &name[7..]))?;
+    let a = chain::anchor_outside(&rpc, net, &key, hash).await?;
+    store.add_outside_anchor(&name, a.clone())?;
+    writeln!(out, "on-chain: {name} on {} (its hash only)", net.name)?;
+    writeln!(out, "  {}", net.tx_url(a.head()))?;
+    writeln!(out, "  check it: mycylic verify {name}")?;
+    Ok(())
+}
+
 async fn fetch(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     let f = Flags::parse(args, &["network", "rpc", "name"], &[])?;
     f.at_most(1)?;
@@ -558,6 +623,32 @@ async fn fetch(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     let rpc = rpc_for(f.val("rpc"), net)?;
     let r = chain::fetch(&rpc, net, tx).await?;
     let store = env.store();
+    if r.outside {
+        let block = r
+            .block
+            .map(|b| format!(" in block {b}"))
+            .unwrap_or_default();
+        writeln!(
+            out,
+            "{tx} anchors an outside hash, and nothing else: {}",
+            r.hash
+        )?;
+        writeln!(out, "  sent by {}{block}", r.from.checksum())?;
+        let recorded = store
+            .outside_anchors(&r.hash)?
+            .iter()
+            .any(|a| a.txs == r.txs);
+        writeln!(
+            out,
+            "  {}",
+            if recorded {
+                "this store recorded that anchor when it sent it"
+            } else {
+                "Mycylic keeps nothing for it: the hash is for the tool that made it to match"
+            }
+        )?;
+        return Ok(());
+    }
     let anchor = Anchor {
         network: net.name.into(),
         chain_id: net.chain_id,
@@ -615,6 +706,26 @@ async fn verify(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     let f = Flags::parse(args, &["rpc"], &[])?;
     f.at_most(1)?;
     let store = env.store();
+    if let Some(given) = f.pos.first()
+        && given.to_ascii_lowercase().starts_with("sha512:")
+    {
+        let name = outside_name(given)?;
+        let anchors = store.outside_anchors(&name)?;
+        if anchors.is_empty() {
+            bail!("{name} was never anchored from here: `mycylic anchor {name}` does that");
+        }
+        for a in &anchors {
+            let net = Network::by_name(&a.network)?;
+            let rpc = rpc_for(f.val("rpc"), net)?;
+            chain::verify_outside(&rpc, net, &name, a).await?;
+            writeln!(
+                out,
+                "ok: {} carries {name} (its hash only)",
+                net.tx_url(a.head())
+            )?;
+        }
+        return Ok(());
+    }
     let (hash, _) = store.resolve(f.pos.first().map(String::as_str))?;
     let anchors = store.anchors(&hash)?;
     if anchors.is_empty() {
