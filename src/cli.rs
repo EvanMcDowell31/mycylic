@@ -221,10 +221,11 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
             if f.val("api").is_some() {
                 bail!("--api is for eth; Base data comes from its RPC (--rpc)");
             }
-            let rpc = Rpc::new(
-                f.val("rpc").unwrap_or(baserpc::BASE_RPC),
-                Duration::from_millis(250),
-            )?;
+            let gap = Duration::from_millis(250);
+            let rpc = match f.val("rpc") {
+                Some(url) => Rpc::new(url, gap)?,
+                None => Rpc::with_fallbacks(baserpc::BASE_RPCS, gap, baserpc::BASE_CHAIN_ID)?,
+            };
             baserpc::fetch(&rpc, address, holders, transfers).await?
         }
     };

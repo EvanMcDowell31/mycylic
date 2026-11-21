@@ -22,7 +22,7 @@ async fn check_chain(rpc: &Rpc, net: &Network) -> Result<()> {
     if id != net.chain_id {
         bail!(
             "{} is chain {id}, not {} ({}): refusing to go on",
-            rpc.url,
+            rpc.url(),
             net.name,
             net.chain_id
         );

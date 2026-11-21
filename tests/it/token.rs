@@ -184,8 +184,8 @@ fn abi_string(s: &str) -> String {
     format!("0x{out}")
 }
 
-#[tokio::test]
-async fn graphs_a_token_on_base_from_the_rpc() {
+/// A Base node holding one ERC-20 token, its Transfer logs, balances and contract code.
+fn base_fixture() -> (Address, Chain) {
     let token = address(7_777);
     let t = token.lower();
     let mut c = Chain::new(8453);
@@ -226,6 +226,12 @@ async fn graphs_a_token_on_base_from_the_rpc() {
         address(5).lower(),
         format!("0xef0100{}", hex::encode([0x22u8; 20])),
     );
+    (token, c)
+}
+
+#[tokio::test]
+async fn graphs_a_token_on_base_from_the_rpc() {
+    let (token, c) = base_fixture();
     let (url, chain) = fake_rpc::serve(c).await;
 
     let d = Dirs::new("token-base");
@@ -314,4 +320,42 @@ async fn an_nft_on_base_is_named_as_one() {
     .unwrap_err()
     .to_string();
     assert!(err.contains("NFT collection"), "{err}");
+}
+
+#[tokio::test]
+async fn base_moves_on_from_a_busy_endpoint() {
+    let (token, c) = base_fixture();
+    let (good, _) = fake_rpc::serve(c).await;
+    let (busy, hits) = fake_rpc::serve_busy().await;
+    let rpc = mycylic::rpc::Rpc::with_fallbacks(&[&busy, &good], std::time::Duration::ZERO, 8453)
+        .unwrap()
+        .with_retries(0);
+    let data = mycylic::baserpc::fetch(&rpc, token, 5, 50).await.unwrap();
+    assert_eq!(data.transfers.len(), 50);
+    assert_eq!(
+        data.api, good,
+        "the source names only the endpoint that answered"
+    );
+    assert_eq!(rpc.url(), good, "and it stays there");
+    let asked = hits.load(std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(asked, 1, "the busy one was asked once, then left");
+}
+
+#[tokio::test]
+async fn base_skips_an_endpoint_on_another_chain() {
+    let (token, c) = base_fixture();
+    let mut wrong = Chain::new(1); // Ethereum mainnet's id, though it holds the same data
+    wrong.logs = c.logs.clone();
+    wrong.calls = c.calls.clone();
+    let (wrong, wrong_chain) = fake_rpc::serve(wrong).await;
+    let (good, _) = fake_rpc::serve(c).await;
+    let rpc = mycylic::rpc::Rpc::with_fallbacks(&[&wrong, &good], std::time::Duration::ZERO, 8453)
+        .unwrap();
+    let data = mycylic::baserpc::fetch(&rpc, token, 5, 50).await.unwrap();
+    assert_eq!(data.api, good);
+    assert_eq!(
+        wrong_chain.lock().unwrap().get_logs_calls,
+        0,
+        "nothing was read from the wrong chain"
+    );
 }

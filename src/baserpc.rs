@@ -1,5 +1,5 @@
-//! Token data on Base from its public JSON-RPC. base.blockscout.com refuses plain clients with a
-//! bot check, and Mycylic won't disguise itself to pass one, so it reads the chain instead:
+//! Token data on Base from public JSON-RPC endpoints. base.blockscout.com refuses plain clients
+//! with a bot check, and Mycylic won't disguise itself to pass one, so it reads the chain instead:
 //! Transfer logs walked back from the newest block in small, adaptive ranges, then balances and
 //! contract code for the addresses those logs name.
 //!
@@ -16,7 +16,10 @@ use crate::graph::{Account, Chain, Holder, HoldersBasis, TokenData, TokenInfo, T
 use crate::rpc::{Rpc, qty, qty_u64};
 use crate::{Context, Result, bail, num};
 
-pub const BASE_RPC: &str = "https://mainnet.base.org";
+/// Free public endpoints, no key, in the order tried. Both served `eth_getLogs` to `mycylic/0.1`
+/// on 21 Nov 2026; Base's own `mainnet.base.org` refused it from this Mac ("request limit
+/// reached"), and base.drpc.org returned fewer logs than these for the same blocks.
+pub const BASE_RPCS: &[&str] = &["https://base-rpc.publicnode.com", "https://1rpc.io/base"];
 pub const BASE_CHAIN_ID: u64 = 8453;
 /// keccak-256 of `Transfer(address,address,uint256)`.
 pub const TRANSFER_TOPIC: &str =
@@ -48,14 +51,14 @@ pub async fn fetch(
 ) -> Result<TokenData> {
     let id = rpc.chain_id().await?;
     if id != BASE_CHAIN_ID {
-        bail!("{} is chain {id}, not Base ({BASE_CHAIN_ID})", rpc.url);
+        bail!("{} is chain {id}, not Base ({BASE_CHAIN_ID})", rpc.url());
     }
     let info = token_info(rpc, token).await?;
     eprintln!(
         "{} ({}) on base, from {} (the explorer's API refuses plain clients)",
         info.symbol,
         info.name,
-        crate::http::host(&rpc.url)
+        crate::http::host(rpc.url())
     );
     let head = rpc.block_number().await?;
     let mut logs = transfer_logs(rpc, token, head, transfers).await?;
@@ -130,7 +133,7 @@ pub async fn fetch(
                 tx: l.tx,
             })
             .collect(),
-        api: rpc.url.clone(),
+        api: rpc.used().join(", "),
     })
 }
 

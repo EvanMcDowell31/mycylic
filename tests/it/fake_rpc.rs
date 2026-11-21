@@ -3,9 +3,11 @@
 //! transaction at once, and keeps every one, so a round trip through it proves the bytes.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::extract::State;
+use axum::http::StatusCode;
 use axum::routing::post;
 use axum::{Json, Router};
 use serde_json::{Value, json};
@@ -230,6 +232,29 @@ pub async fn serve(chain: Chain) -> (String, Shared) {
     let url = format!("http://{}/", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     (url, shared)
+}
+
+/// A node that answers everything with "request limit reached", as mainnet.base.org did; returns
+/// its URL and how many requests reached it.
+pub async fn serve_busy() -> (String, Arc<AtomicUsize>) {
+    let hits = Arc::new(AtomicUsize::new(0));
+    let app = Router::new()
+        .route("/", post(busy))
+        .with_state(hits.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (url, hits)
+}
+
+async fn busy(State(hits): State<Arc<AtomicUsize>>) -> (StatusCode, Json<Value>) {
+    hits.fetch_add(1, Ordering::Relaxed);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        Json(
+            json!({"jsonrpc": "2.0", "id": 1, "error": {"code": -32011, "message": "request limit reached"}}),
+        ),
+    )
 }
 
 async fn handle(State(c): State<Shared>, Json(req): Json<Value>) -> Json<Value> {

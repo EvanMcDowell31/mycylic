@@ -1,7 +1,8 @@
 //! A small JSON-RPC client for Ethereum-style nodes: paced, patient with rate limits, and plain
 //! about what it could not get.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use reqwest::StatusCode;
@@ -11,10 +12,19 @@ use crate::eth::{Address, unhex};
 use crate::http::{self, Pace};
 use crate::{Context, Result, bail};
 
+/// A JSON-RPC client over one endpoint or an ordered list of them. With a list, it starts at the
+/// first, moves on when one stays busy or can't be reached, and stays where it lands; and every
+/// endpoint must report the expected chain id before it is used.
 pub struct Rpc {
-    pub url: String,
+    urls: Vec<String>,
+    paces: Vec<Pace>,
     client: reqwest::Client,
-    pace: Pace,
+    current: AtomicUsize,
+    /// Endpoints whose chain id is confirmed (all of them when none is expected).
+    checked: Mutex<Vec<bool>>,
+    /// Endpoints that answered at least one call.
+    used: Mutex<Vec<bool>>,
+    expect_chain: Option<u64>,
     retries: u32,
     next_id: AtomicU64,
 }
@@ -37,26 +47,121 @@ pub struct Receipt {
     pub block: u64,
 }
 
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 impl Rpc {
     /// A client for `url`, keeping `gap` between requests unless the node is on this machine.
     pub fn new(url: &str, gap: Duration) -> Result<Rpc> {
+        Rpc::build(&[url], gap, None)
+    }
+
+    /// Endpoints for one chain, tried in order; each must report `chain_id` before it is used.
+    pub fn with_fallbacks(urls: &[&str], gap: Duration, chain_id: u64) -> Result<Rpc> {
+        Rpc::build(urls, gap, Some(chain_id))
+    }
+
+    fn build(urls: &[&str], gap: Duration, expect_chain: Option<u64>) -> Result<Rpc> {
+        if urls.is_empty() {
+            bail!("no RPC endpoint given");
+        }
         Ok(Rpc {
-            url: url.to_string(),
+            urls: urls.iter().map(|u| u.to_string()).collect(),
+            paces: urls.iter().map(|u| Pace::for_url(u, gap)).collect(),
             client: http::client()?,
-            pace: Pace::for_url(url, gap),
+            current: AtomicUsize::new(0),
+            checked: Mutex::new(vec![expect_chain.is_none(); urls.len()]),
+            used: Mutex::new(vec![false; urls.len()]),
+            expect_chain,
             retries: 6,
             next_id: AtomicU64::new(1),
         })
     }
 
+    /// How often a busy endpoint is asked again before giving up on it (six unless set).
+    pub fn with_retries(mut self, retries: u32) -> Rpc {
+        self.retries = retries;
+        self
+    }
+
+    /// The endpoint in use.
+    pub fn url(&self) -> &str {
+        &self.urls[self.current.load(Ordering::Relaxed)]
+    }
+
+    /// The endpoints that answered at least one call, in the order given.
+    pub fn used(&self) -> Vec<String> {
+        let used = lock(&self.used);
+        self.urls
+            .iter()
+            .zip(used.iter())
+            .filter(|(_, u)| **u)
+            .map(|(url, _)| url.clone())
+            .collect()
+    }
+
     async fn post(&self, body: &Value) -> Result<Value> {
-        let host = http::host(&self.url);
+        let n = self.urls.len();
+        let start = self.current.load(Ordering::Relaxed);
+        for k in 0..n {
+            let i = (start + k) % n;
+            let last = k + 1 == n;
+            // With somewhere else to go, a busy endpoint gets three tries (about seven seconds).
+            let retries = if last {
+                self.retries
+            } else {
+                self.retries.min(3)
+            };
+            let answer = match self.ensure_chain(i, retries).await {
+                Ok(()) => self.send_to(i, body, retries).await,
+                Err(e) => Err(e),
+            };
+            match answer {
+                Ok(v) => {
+                    self.current.store(i, Ordering::Relaxed);
+                    lock(&self.used)[i] = true;
+                    return Ok(v);
+                }
+                Err(e) if !last => eprintln!(
+                    "  {} didn't answer ({e}); trying {}",
+                    http::host(&self.urls[i]),
+                    http::host(&self.urls[(i + 1) % n])
+                ),
+                Err(e) => return Err(e),
+            }
+        }
+        bail!("no RPC endpoint answered")
+    }
+
+    /// Asks an endpoint for its chain id once, when a chain is expected.
+    async fn ensure_chain(&self, i: usize, retries: u32) -> Result<()> {
+        let Some(want) = self.expect_chain else {
+            return Ok(());
+        };
+        if lock(&self.checked)[i] {
+            return Ok(());
+        }
+        let ask = json!({"jsonrpc": "2.0", "id": 0, "method": "eth_chainId", "params": []});
+        let v = self.send_to(i, &ask, retries).await?;
+        let id = qty_u64(&result_of("eth_chainId", &v)?, "eth_chainId")?;
+        if id != want {
+            bail!("{} is chain {id}, not {want}", http::host(&self.urls[i]));
+        }
+        lock(&self.checked)[i] = true;
+        Ok(())
+    }
+
+    /// One request to one endpoint, asked again while it says it is busy.
+    async fn send_to(&self, i: usize, body: &Value, retries: u32) -> Result<Value> {
+        let url = &self.urls[i];
+        let host = http::host(url);
         let mut attempt = 0;
         loop {
-            self.pace.wait().await;
+            self.paces[i].wait().await;
             let resp = self
                 .client
-                .post(&self.url)
+                .post(url)
                 .json(body)
                 .send()
                 .await
@@ -71,7 +176,7 @@ impl Rpc {
             let value: Option<Value> = serde_json::from_str(&text).ok();
             let limited = busy || value.as_ref().is_some_and(rate_limited);
             if limited {
-                if attempt >= self.retries {
+                if attempt >= retries {
                     bail!(
                         "{host} still says it is busy after {} tries ({status}: {}). Its free limit is \
                          shared by everyone on this network address; try later, or pass --rpc with \
@@ -124,7 +229,7 @@ impl Rpc {
             let err = result_of(calls[0].0, &v).err();
             bail!(
                 "{} does not take batches: {}",
-                http::host(&self.url),
+                http::host(self.url()),
                 err.map(|e| e.to_string()).unwrap_or_default()
             );
         };
