@@ -1,0 +1,19 @@
+[package]
+name = "mycylic"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Graphs you make, traverse and see, with every version on a blockchain"
+publish = false
+
+[dependencies]
+axum = { version = "=0.8.9", default-features = false, features = ["tokio", "http1", "json", "query"] }
+getrandom = "=0.4.3"
+hex = "=0.4.3"
+k256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "std"] }
+reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }
+rustls = { version = "=0.23.46", default-features = false, features = ["ring", "logging", "std", "tls12"] }
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+sha3 = "=0.12.0"
+tokio = { version = "=1.54.1", features = ["rt-multi-thread", "macros", "net", "time"] }

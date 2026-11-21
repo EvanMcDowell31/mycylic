@@ -2,6 +2,28 @@
 
 Every crate and every public source that shaped the code: name, URL, licence, and what it's used for.
 
+## Crates
+
+Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks old when it was picked.
+
 | Name | URL | Licence | Used for |
 |---|---|---|---|
-| Blockscout API v2 | https://eth.blockscout.com/api-docs | Public API | Token holders and transfers (read-only) |
+| axum 0.8.9 | https://crates.io/crates/axum | MIT | The local viewer server, and the fake Blockscout and JSON-RPC servers in tests |
+| getrandom 0.4.3 | https://crates.io/crates/getrandom | MIT OR Apache-2.0 | Randomness from the OS for the testnet key |
+| hex 0.4.3 | https://crates.io/crates/hex | MIT OR Apache-2.0 | Hex encoding of hashes, addresses and calldata |
+| k256 0.14.0 | https://crates.io/crates/k256 | Apache-2.0 OR MIT | secp256k1 signing (RFC 6979, low-S) and public-key recovery |
+| reqwest 0.13.5 | https://crates.io/crates/reqwest | MIT OR Apache-2.0 | HTTP to Blockscout and JSON-RPC endpoints |
+| rustls 0.23.46 | https://crates.io/crates/rustls | Apache-2.0 OR ISC OR MIT | TLS for reqwest, with the ring provider (no OpenSSL) |
+| serde 1.0.229 | https://crates.io/crates/serde | MIT OR Apache-2.0 | Reading and writing JSON |
+| serde_json 1.0.154 | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | JSON values and string escaping for canonical JSON |
+| sha3 0.12.0 | https://crates.io/crates/sha3 | MIT OR Apache-2.0 | keccak-256 |
+| tokio 1.54.1 | https://crates.io/crates/tokio | MIT | The async runtime under axum and reqwest |
+
+## Sources
+
+| Name | URL | Licence | Used for |
+|---|---|---|---|
+| Blockscout API v2 | https://eth.blockscout.com/api-docs | Public API | Token info, holders and transfers on Ethereum (read-only) |
+| EIP-55, mixed-case checksum addresses | https://eips.ethereum.org/EIPS/eip-55 | CC0 | The checksum and its test vectors |
+| Howard Hinnant, chrono-compatible date algorithms | https://howardhinnant.github.io/date_algorithms.html | Public domain | `days_from_civil` and `civil_from_days` in `src/time.rs` |
+| RFC 3339 | https://www.rfc-editor.org/rfc/rfc3339 | IETF Trust | The time format in versions |
