@@ -169,8 +169,8 @@ impl Store {
                 for e in entries {
                     let name = e?.file_name().to_string_lossy().into_owned();
                     if let Some(h) = name.strip_suffix(".json")
-                        && h[2..].starts_with(&prefix)
                         && is_hash(h)
+                        && h[2..].starts_with(&prefix)
                     {
                         found.push(h.to_string());
                     }
@@ -347,6 +347,9 @@ mod tests {
         assert_eq!(s.resolve(Some(&a)).unwrap().0, a);
         assert_eq!(s.resolve(Some(&a[..10])).unwrap().0, a);
         assert!(s.resolve(Some("0x12")).is_err());
+        // A stray file in objects/ is skipped, not sliced.
+        fs::write(s.root().join("objects").join("x.json"), b"{}").unwrap();
+        assert_eq!(s.resolve(Some(&a[..10])).unwrap().0, a);
         assert!(s.resolve(Some("nope")).is_err());
 
         let h: Vec<String> = s.history(&b).unwrap().into_iter().map(|(h, _)| h).collect();
