@@ -1,7 +1,7 @@
 //! The viewer: served on 127.0.0.1, written to a file, and driven headless in Playwright's
 //! headless_shell, which opens no window.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::common::{Dirs, put_synthetic, run};
@@ -90,6 +90,73 @@ async fn serves_on_this_mac_only() {
     assert!(body.contains("no version starts with"), "{body}");
 }
 
+/// Runs the self-test in a page at a window size; returns what held and what failed.
+async fn selftest(
+    shell: &Path,
+    d: &Dirs,
+    page: String,
+    size: &str,
+    profile: &str,
+) -> (Vec<String>, Vec<String>) {
+    let file = d.env.cwd.join(format!("{profile}.html"));
+    let page = page
+        .replacen("<head>", &format!("<head><script>{BEFORE}</script>"), 1)
+        .replacen("</body>", &format!("<script>{SELFTEST}</script></body>"), 1);
+    std::fs::write(&file, page).unwrap();
+    let mut cmd = tokio::process::Command::new(shell);
+    cmd.args([
+        "--headless",
+        "--disable-gpu",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--virtual-time-budget=30000",
+        "--dump-dom",
+    ])
+    .arg(format!("--window-size={size}"))
+    .arg(format!(
+        "--user-data-dir={}",
+        d.env.cwd.join(profile).display()
+    ))
+    .arg(format!("file://{}", file.display()))
+    .kill_on_drop(true);
+    let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
+        .await
+        .expect("headless_shell took over two minutes")
+        .unwrap();
+    let dom = String::from_utf8_lossy(&out.stdout);
+    let Some(start) = dom.rfind("<pre id=\"selftest\">") else {
+        panic!(
+            "the self-test wrote nothing at {size}; stderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+                .chars()
+                .take(2000)
+                .collect::<String>()
+        );
+    };
+    let rest = &dom[start + "<pre id=\"selftest\">".len()..];
+    let json = rest[..rest.find("</pre>").unwrap()]
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&");
+    let result: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let list = |k: &str| -> Vec<String> {
+        result[k]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap_or_default().to_string())
+            .collect()
+    };
+    let (ok, fail) = (list("ok"), list("fail"));
+    for f in &fail {
+        eprintln!("FAIL at {size} ({profile}): {f}");
+    }
+    eprintln!("{} checks held at {size} ({profile})", ok.len());
+    assert!(ok.len() >= 20, "only {} checks ran at {size}", ok.len());
+    (ok, fail)
+}
+
 #[tokio::test]
 async fn the_viewer_works_headless() {
     let Some(shell) = headless_shell() else {
@@ -98,70 +165,58 @@ async fn the_viewer_works_headless() {
     };
     let d = Dirs::new("view-headless");
     let hash = put_synthetic(&d, "eth-syn", 300, 160);
-    let with_tests = |page: String| {
-        page.replacen("<head>", &format!("<head><script>{BEFORE}</script>"), 1)
-            .replacen("</body>", &format!("<script>{SELFTEST}</script></body>"), 1)
-    };
     // The desktop run sees a version that isn't on-chain; the phone run sees it after a publish.
-    let local = d.env.cwd.join("local.html");
-    let page = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
-    std::fs::write(&local, with_tests(page)).unwrap();
+    let local = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
     let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
     run(&d, &["address"]).await.unwrap();
     run(&d, &["publish", "--rpc", &url]).await.unwrap();
-    let published = d.env.cwd.join("published.html");
-    let page = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
-    std::fs::write(&published, with_tests(page)).unwrap();
+    let published = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
     let mut failed = 0;
-    for (size, profile, file) in [
-        ("1280,800", "desktop", &local),
-        ("390,844", "phone", &published),
+    for (size, profile, page) in [
+        ("1280,800", "desktop", local),
+        ("390,844", "phone", published),
     ] {
-        let mut cmd = tokio::process::Command::new(&shell);
-        cmd.args([
-            "--headless",
-            "--disable-gpu",
-            "--no-first-run",
-            "--no-default-browser-check",
-            "--hide-scrollbars",
-            "--virtual-time-budget=30000",
-            "--dump-dom",
-        ])
-        .arg(format!("--window-size={size}"))
-        .arg(format!(
-            "--user-data-dir={}",
-            d.env.cwd.join(profile).display()
-        ))
-        .arg(format!("file://{}", file.display()))
-        .kill_on_drop(true);
-        let out = tokio::time::timeout(Duration::from_secs(120), cmd.output())
-            .await
-            .expect("headless_shell took over two minutes")
-            .unwrap();
-        let dom = String::from_utf8_lossy(&out.stdout);
-        let Some(start) = dom.rfind("<pre id=\"selftest\">") else {
-            panic!(
-                "the self-test wrote nothing at {size}; stderr: {}",
-                String::from_utf8_lossy(&out.stderr)
-                    .chars()
-                    .take(2000)
-                    .collect::<String>()
-            );
-        };
-        let rest = &dom[start + "<pre id=\"selftest\">".len()..];
-        let json = rest[..rest.find("</pre>").unwrap()]
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&");
-        let result: serde_json::Value = serde_json::from_str(&json).unwrap();
-        let ok = result["ok"].as_array().unwrap();
-        let fail = result["fail"].as_array().unwrap();
-        for f in fail {
-            eprintln!("FAIL at {size}: {f}");
-        }
-        eprintln!("{} checks held at {size}", ok.len());
-        assert!(ok.len() >= 20, "only {} checks ran at {size}", ok.len());
-        failed += fail.len();
+        failed += selftest(&shell, &d, page, size, profile).await.1.len();
     }
     assert_eq!(failed, 0, "viewer checks failed");
+}
+
+/// Irie's zen, made up: on a desktop before its head is anchored, and on a phone after.
+#[tokio::test]
+async fn the_zen_viewer_works_headless() {
+    let Some(shell) = headless_shell() else {
+        eprintln!("skipped: Playwright's headless_shell is not installed here");
+        return;
+    };
+    let d = Dirs::new("view-zen");
+    std::fs::write(
+        d.env.cwd.join("zen.jsonl"),
+        include_bytes!("fixtures/irie-zen-export.jsonl"),
+    )
+    .unwrap();
+    run(&d, &["import", "irie-zen", "zen.jsonl"]).await.unwrap();
+    let (hash, _) = d.store().resolve(None).unwrap();
+    let private = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false).unwrap();
+    let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
+    run(&d, &["address"]).await.unwrap();
+    let head = d.store().get(&hash).unwrap().source["head"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    run(&d, &["anchor", &head, "--rpc", &url]).await.unwrap();
+    let anchored = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false).unwrap();
+    assert!(anchored.contains("\"mode\":\"outside\""));
+    let mut failed = 0;
+    for (size, profile, page) in [
+        ("1280,800", "zen-desktop", private),
+        ("390,844", "zen-phone", anchored),
+    ] {
+        let (ok, fail) = selftest(&shell, &d, page, size, profile).await;
+        assert!(
+            ok.iter().any(|c| c.contains("accent colour")),
+            "the zen checks ran at {size}"
+        );
+        failed += fail.len();
+    }
+    assert_eq!(failed, 0, "zen viewer checks failed");
 }

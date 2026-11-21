@@ -12,8 +12,15 @@ use axum::routing::get;
 use serde_json::{Value, json};
 
 use crate::network::Network;
-use crate::store::Store;
-use crate::{Context, Result, time};
+use crate::store::{Anchor, Store};
+use crate::{Context, Result, canon, time, zen};
+
+fn anchor_json(a: &Anchor) -> Value {
+    let url = Network::by_name(&a.network)
+        .map(|n| n.tx_url(a.head()))
+        .unwrap_or_default();
+    json!({"network": a.network, "mode": a.mode, "head": a.head(), "txs": a.txs, "block": a.block, "url": url})
+}
 
 const PAGE: &str = include_str!("viewer.html");
 const SLOT: &str = "__MYCYLIC_DATA__";
@@ -22,16 +29,16 @@ const SLOT: &str = "__MYCYLIC_DATA__";
 pub fn page(store: &Store, hash: &str, name: Option<&str>, served: bool) -> Result<String> {
     let bytes = store.bytes(hash)?;
     let version: Value = serde_json::from_slice(&bytes)?;
-    let anchors: Vec<Value> = store
-        .anchors(hash)?
-        .iter()
-        .map(|a| {
-            let url = Network::by_name(&a.network)
-                .map(|n| n.tx_url(a.head()))
-                .unwrap_or_default();
-            json!({"network": a.network, "mode": a.mode, "head": a.head(), "txs": a.txs, "block": a.block, "url": url})
-        })
-        .collect();
+    let anchors: Vec<Value> = store.anchors(hash)?.iter().map(anchor_json).collect();
+    // For a zen: where `mycylic anchor` put its newest version's hash.
+    let outside: Vec<Value> = match version["source"]["head"].as_str() {
+        Some(head) if version["source"]["kind"] == zen::KIND && canon::is_digest(head) => store
+            .outside_anchors(head)?
+            .iter()
+            .map(anchor_json)
+            .collect(),
+        _ => Vec::new(),
+    };
     let history: Vec<Value> = store
         .history(hash)?
         .iter()
@@ -43,6 +50,7 @@ pub fn page(store: &Store, hash: &str, name: Option<&str>, served: bool) -> Resu
         "ref": name,
         "version": version,
         "anchors": anchors,
+        "outside": outside,
         "history": history,
         "served": served,
         "built": time::now_rfc3339(),

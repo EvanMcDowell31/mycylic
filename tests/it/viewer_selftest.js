@@ -10,6 +10,8 @@
     await m.ready;
     await wait(50);
     const data = JSON.parse(document.getElementById("data").textContent);
+    const zen = (data.version.source || {}).kind === "irie-zen";
+    const details = () => document.getElementById("details").textContent;
     const canvas = document.getElementById("map");
     const box = () => canvas.getBoundingClientRect();
     const rect = box();
@@ -28,10 +30,28 @@
     const colours = new Set();
     for (let i = 0; i < px.length; i += 4 * 131) colours.add(px[i] + "," + px[i + 1] + "," + px[i + 2]);
     check("the graph is drawn", colours.size > 6, colours.size);
-    check("labels are drawn on the overview", m.labels() >= 5, m.labels());
+    if (zen) {
+      // The zen in use now is filled with the accent colour.
+      const p = m.screenOf(data.version.source.now), dpr = window.devicePixelRatio || 1;
+      const got = Array.from(canvas.getContext("2d").getImageData(Math.round(p.x * dpr), Math.round(p.y * dpr), 1, 1).data).slice(0, 3);
+      const el = document.createElement("i");
+      el.style.color = getComputedStyle(document.documentElement).getPropertyValue("--token").trim();
+      document.body.appendChild(el);
+      const want = getComputedStyle(el).color.match(/\d+/g).slice(0, 3).map(Number);
+      el.remove();
+      check("the zen in use now is in the accent colour", got.every((v, i) => Math.abs(v - want[i]) <= 3), [got, want]);
+    }
+    check("labels are drawn on the overview", m.labels() >= Math.min(5, m.nodes.length), m.labels());
     check("the trail stays out of sight with one place in it", document.getElementById("trail").hidden);
-    const badge = document.getElementById("badge"), anchor = (data.anchors || [])[0];
-    if (anchor) {
+    const badge = document.getElementById("badge"), anchor = (data.anchors || [])[0], outside = (data.outside || [])[0];
+    if (zen && outside) {
+      check("the badge says zen's head is on-chain", badge.textContent === "Head on " + outside.network, badge.textContent);
+      check("…and links to its transaction", badge.href === outside.url && /\/tx\/0x[0-9a-f]{64}$/.test(outside.url), [badge.href, outside.url]);
+      check("the overview lists the head's anchor", details().includes(outside.network + " · its hash"));
+    } else if (zen) {
+      check("the badge says the zen is private", badge.textContent === "Private · not on-chain" && !badge.hasAttribute("href"), badge.textContent);
+      check("the overview gives the command that anchors zen's head", details().includes("mycylic anchor " + data.version.source.head));
+    } else if (anchor) {
       check("the badge says where it is on-chain", badge.textContent === "On-chain · " + anchor.network, badge.textContent);
       check("…and links to its transaction", badge.href === anchor.url && /\/tx\/0x[0-9a-f]{64}$/.test(anchor.url), [badge.href, anchor.url]);
       check("the overview lists the anchor", document.getElementById("details").textContent.includes(anchor.network + " · " + anchor.mode));
@@ -40,14 +60,21 @@
     }
 
     // A click picks the account under it, by distance.
-    const big = m.nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share)[0];
+    const big = zen
+      ? m.nodes.slice().sort((a, b) => b.r - a.r)[0]
+      : m.nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share)[0];
     let at = m.screenOf(big.id);
     point("pointerdown", at.x + 3, at.y + 2);
     point("pointerup", at.x + 3, at.y + 2);
     await wait(30);
     check("a click picks the account under it", m.state.pick && m.state.pick.id === big.id, m.state.pick && m.state.pick.id);
     check("the pick goes in the address", decodeURIComponent(location.hash) === "#n=" + big.id, location.hash);
-    check("the panel shows it", document.getElementById("details").textContent.includes(big.label));
+    check("the panel shows it", details().includes(big.label));
+    if (zen) {
+      check("…with its settings", details().includes("Settings") && details().includes("text size"), details().slice(0, 160));
+      check("…its versions and their whys", big.versions.every((v) => details().includes(v.why)));
+      check("…and the changes to and from it", details().includes("Changes to and from it"));
+    }
 
     // An arrow key steps along one of its transfers, toward the side it lies on.
     const nb = m.neighbours(big.id);
@@ -106,7 +133,8 @@
     key("Escape");
     await wait(20);
     check("Esc again clears the pick", m.state.pick === null);
-    check("the overview lists the largest holders", document.getElementById("details").textContent.includes("Largest holders"));
+    if (zen) check("the overview lists every change", data.version.nodes.every((n) => n.versions.every((v) => details().includes(v.why))));
+    else check("the overview lists the largest holders", details().includes("Largest holders"));
 
     // Finding by name.
     const find = document.getElementById("find");

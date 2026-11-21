@@ -76,6 +76,9 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .rows .amt { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
 .muted { color: var(--muted); }
 .mono { font-family: var(--mono); font-size: 12px; }
+.rows .ver { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 4px 6px; }
+.rows .ver .when { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rows .ver .name { grid-column: 2; color: var(--muted); }
 .note { position: absolute; left: 12px; top: 10px; margin: 0; font-size: 12px; color: var(--muted); pointer-events: none; max-width: calc(100% - 24px); }
 .legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 6px 10px; list-style: none; font-size: 11px; color: var(--muted); background: var(--halo); border-radius: 8px; }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
@@ -168,6 +171,9 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   const DATA = JSON.parse(document.getElementById("data").textContent);
   const V = DATA.version || { nodes: [], edges: [], source: {} };
   const S = V.source || {}, T = S.token || {};
+  // A history kept elsewhere (Irie's zen): its states are the nodes, its steps the edges.
+  const ZEN = S.kind === "irie-zen";
+  const WHAT = ZEN ? { one: "zen", many: "zens", graph: "Your zen's history", ties: "changes" } : { one: "account", many: "accounts", graph: "Holders and transfers", ties: "transfers" };
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -177,6 +183,19 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
   const int = (v) => Number(v).toLocaleString("en-US");
   const shortHash = (h) => (h ? h.slice(0, 8) + "…" + h.slice(-4) : "");
+  const shortName = (h) => (h ? h.slice(0, 13) + "…" + h.slice(-4) : ""); // sha512:6558a7…ef01
+  const when = (t) => String(t || "").replace("T", " ").replace(/:\d\dZ$/, " UTC"); // to the minute
+  function span(secs) { // how long, in the two largest units that matter
+    const units = [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]];
+    const say = (v, u) => `${v} ${u}${v === 1 ? "" : "s"}`;
+    for (let i = 0; i < units.length; i++) {
+      const [d, u] = units[i];
+      if (secs < d) continue;
+      const v = Math.floor(secs / d), next = units[i + 1], rest = next ? Math.floor((secs - v * d) / next[0]) : 0;
+      return v < 10 && rest ? `${say(v, u)}, ${say(rest, next[1])}` : say(v, u);
+    }
+    return "under a minute";
+  }
 
   // ---------- amounts: decimal strings of base units, shown with BigInt so nothing rounds ----------
   const DEC = Number(T.decimals || 0), SYM = T.symbol || "";
@@ -210,7 +229,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   for (const e of V.edges) {
     const s = byId.get(e.from), t = byId.get(e.to);
     if (!s || !t) continue;
-    const ed = { ...e, s, t, lg: lg10(e.total) };
+    const ed = { ...e, s, t, lg: e.total != null ? lg10(e.total) : Math.log10(1 + e.count) };
     edges.push(ed);
     s.outs.push(ed);
     t.ins.push(ed);
@@ -219,13 +238,20 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   const isNull = (n) => /^0x0{40}$/.test(addrOf(n.id)) || /^0x0{36}dead$/i.test(addrOf(n.id));
   const isExchange = (n) => n.tags.includes("exchange");
   const isScam = (n) => n.tags.includes("scam");
-  const named = (n) => n.label && n.label.indexOf("…") < 0;
+  const named = (n) => ZEN || (n.label && n.label.indexOf("…") < 0);
   let maxShare = 1;
   for (const n of nodes) if (n.share > maxShare) maxShare = n.share;
+  // A zen is sized by how long it was kept; the one in use now is still being kept.
+  const nowNode = ZEN ? byId.get(S.now) || null : null;
+  const since = ZEN ? Date.parse(S.since) / 1000 : 0;
+  const keptSecs = (n) => (n.kept || 0) + (n === nowNode && since ? Math.max(0, Date.now() / 1000 - since) : 0);
+  let maxKept = 1;
+  for (const n of nodes) if (n.kind === "state") maxKept = Math.max(maxKept, keptSecs(n));
   let lgMin = Infinity, lgMax = -Infinity;
   for (const e of edges) { if (e.lg < lgMin) lgMin = e.lg; if (e.lg > lgMax) lgMax = e.lg; }
   // Area follows share of supply; accounts seen only in transfers are small dots.
   function radius(n) {
+    if (n.kind === "state") return 5 + 15 * Math.sqrt(keptSecs(n) / maxKept);
     if (n.kind === "token") return 11;
     if (n.share == null) return 2.6;
     return 3.2 + Math.sqrt(n.share) * 0.33;
@@ -241,6 +267,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   // What the labels on the overview are chosen by, highest first; the rest show on hover or pick.
   function labelPriority(n) {
     if (n.kind === "token") return 1e9;
+    if (n.kind === "state") return keptSecs(n) + (n === nowNode ? 1e12 : 0);
     return (n.share || 0) * 10 + (named(n) ? 400 : 0) + (n.ins.length + n.outs.length);
   }
 
@@ -596,7 +623,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   let drawQueued = 0;
   function redraw() { if (!drawQueued) drawQueued = requestAnimationFrame(draw); }
   function fillOf(n) {
-    if (n.kind === "token") return C.token;
+    if (n.kind === "token" || n === nowNode) return C.token;
     if (isNull(n)) return C.null;
     if (isExchange(n)) return C.exchange;
     if (n.kind === "contract") return C.contract;
@@ -747,7 +774,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     if (n === state.pick && !o.restoring) return;
     state.pick = n;
     renderDetails();
-    canvas.setAttribute("aria-label", n ? `Picked ${n.label}. Arrow keys step to connected accounts.` : "Holders and transfers. Arrow keys step between connected accounts.");
+    canvas.setAttribute("aria-label", n ? `Picked ${n.label}. Arrow keys step to connected ${WHAT.many}.` : `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
     redraw();
     if (!o.restoring) remember();
     if (n && o.frame) frame(n);
@@ -772,13 +799,14 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   function hoverNode(n, p) {
     if (n !== state.hover) { state.hover = n; redraw(); }
     if (n && p) {
-      tip.innerHTML = esc(n.label) + (n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
+      tip.innerHTML = esc(n.label) + (n.kind === "state" ? `<small>kept ${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</small>` : n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
       tip.style.left = p.x + "px";
       tip.style.top = p.y + "px";
       tip.hidden = false;
     } else tip.hidden = true;
   }
   function kindChips(n) {
+    if (n.kind === "state") return `<div class="chips"><span class="chip">Zen</span>${n === nowNode ? `<span class="chip k-token">Now</span>` : ""}</div>`;
     const c = [];
     c.push(n.kind === "token" ? `<span class="chip k-token">Token</span>` : n.kind === "contract" ? `<span class="chip k-contract">Contract</span>` : `<span class="chip">Address</span>`);
     if (isExchange(n)) c.push(`<span class="chip k-exchange">Exchange</span>`);
@@ -788,12 +816,40 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     return `<div class="chips">${c.join("")}</div>`;
   }
   const explorer = (id) => { const base = (DATA.explorers || {})[chainOf(id)]; return base ? `${base}/address/${addrOf(id)}` : null; };
-  function row(n, dir, amt, title) {
-    return `<li><button type="button" data-id="${esc(n.id)}" title="${esc(title || n.label)}"><span class="dir">${dir}</span><span class="who">${esc(n.label)}</span><span class="amt">${esc(amt)}</span></button></li>`;
+  function row(n, dir, amt, title, text) {
+    return `<li><button type="button" data-id="${esc(n.id)}" title="${esc(title || n.label)}"><span class="dir">${dir}</span><span class="who">${esc(text || n.label)}</span><span class="amt">${esc(amt)}</span></button></li>`;
+  }
+  function settingsHtml(z) {
+    let h = `<dl class="facts">`;
+    for (const k of Object.keys(z || {}).sort()) h += `<dt>${esc(k.replace(/_/g, " "))}</dt><dd class="mono">${esc(typeof z[k] === "string" ? z[k] : JSON.stringify(z[k]))}</dd>`;
+    return h + `</dl>`;
+  }
+  // A zen: its settings, its versions, and the changes that led to it and away from it.
+  function stateHtml(n) {
+    const vs = n.versions || [];
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr" title="${esc(n.id)}">${esc(shortName(n.id))}</div>`;
+    h += `<dl class="facts"><dt>Kept</dt><dd>${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</dd>`;
+    if (vs.length) h += `<dt>First had</dt><dd>${esc(when(vs[0].created))}</dd>`;
+    h += `<dt>Versions</dt><dd>${int(vs.length)}</dd></dl>`;
+    h += `<h3>Settings</h3>${settingsHtml(n.settings)}`;
+    h += `<h3>Its versions</h3><ul class="rows">`;
+    for (const v of vs.slice().reverse()) h += `<li class="ver"><span class="when">${esc(when(v.created))}</span><span>${esc(v.why)}</span><span class="mono name" title="${esc(v.name)}">${esc(shortName(v.name))}</span></li>`;
+    h += `</ul>`;
+    const steps = [];
+    for (const e of n.outs) if (e.t !== n) for (const st of e.steps || []) steps.push({ m: e.t, dir: "→", st });
+    for (const e of n.ins) if (e.s !== n) for (const st of e.steps || []) steps.push({ m: e.s, dir: "←", st });
+    steps.sort((a, b) => (a.st.created < b.st.created ? 1 : a.st.created > b.st.created ? -1 : 0));
+    if (steps.length) {
+      h += `<h3>Changes to and from it</h3><ul class="rows">`;
+      for (const x of steps.slice(0, 80)) h += row(x.m, x.dir, when(x.st.created).slice(0, 10), `${x.dir === "→" ? "On to" : "Here from"} “${x.m.label}”: ${x.st.why}`, x.st.why);
+      h += `</ul>`;
+    }
+    return h;
   }
   function renderDetails() {
     const n = state.pick;
-    if (!n) { details.innerHTML = overviewHtml(); return; }
+    if (!n) { details.innerHTML = ZEN ? zenOverviewHtml() : overviewHtml(); return; }
+    if (n.kind === "state") { details.innerHTML = stateHtml(n); return; }
     const sent = n.outs.filter((e) => e.t !== n), got = n.ins.filter((e) => e.s !== n);
     const ties = new Map();
     for (const e of sent) { const t = ties.get(e.t) || { out: 0n, inn: 0n, c: 0 }; t.out += BigInt(e.total); t.c += e.count; ties.set(e.t, t); }
@@ -844,13 +900,43 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
       top.forEach((n, i) => { h += row(n, String(i + 1), pct(n.share)); });
       h += `</ul>`;
     }
-    h += `<h3>This version</h3><dl class="facts"><dt>Hash</dt><dd class="mono" title="${esc(DATA.hash)}">${esc(shortHash(DATA.hash))}</dd>`;
+    return h + versionHtml();
+  }
+  // Irie's zen with nothing picked: what it is, every change newest first, and where its head went.
+  function zenOverviewHtml() {
+    const hist = [];
+    for (const n of nodes) for (const v of n.versions || []) hist.push({ v, n });
+    hist.sort((a, b) => (a.v.created < b.v.created ? 1 : a.v.created > b.v.created ? -1 : 0));
+    let h = `<h2>Your zen</h2><div class="chips"><span class="chip">Irie</span><span class="chip">Private</span></div>`;
+    h += `<dl class="facts"><dt>Versions</dt><dd>${int(S.versions || hist.length)}</dd><dt>Zens</dt><dd>${int(nodes.length)}</dd>`;
+    if (S.first) h += `<dt>Since</dt><dd>${esc(when(S.first))}</dd>`;
+    if (nowNode) h += `<dt>Now</dt><dd>${esc(nowNode.label)}<br><span class="muted">since ${esc(when(S.since))}</span></dd>`;
+    h += `</dl><p class="muted">Each zen you have had is a dot, sized by how long you kept it. Each change is a line from the zen before it. Read from Irie's export, it stays on this Mac.</p>`;
+    h += `<h3>Changes</h3><ul class="rows">`;
+    for (const { v, n } of hist.slice(0, 80)) h += row(n, "", when(v.created).slice(0, 10), `${v.why} (to “${n.label}”)`, v.why);
+    h += `</ul>`;
+    if (hist.length > 80) h += `<p class="muted">and ${int(hist.length - 80)} earlier</p>`;
+    const out = DATA.outside || [];
+    h += `<h3>Zen's newest version on-chain</h3>`;
+    if (!out.length) h += `<p class="muted">Not yet. This puts its hash, and nothing else, on Base Sepolia, the test network:</p><div class="addr">mycylic anchor ${esc(S.head || "")}</div>`;
+    else {
+      h += `<ul class="rows">`;
+      for (const a of out) h += `<li><a class="mono" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.network)} · its hash · ${esc(shortHash(a.head))} ↗</a></li>`;
+      h += `</ul>`;
+    }
+    return h + versionHtml();
+  }
+  // This version of the graph itself, wherever it came from.
+  function versionHtml() {
+    let h = `<h3>This version</h3><dl class="facts"><dt>Hash</dt><dd class="mono" title="${esc(DATA.hash)}">${esc(shortHash(DATA.hash))}</dd>`;
     h += `<dt>Made</dt><dd>${esc((V.created || "").replace("T", " ").replace("Z", " UTC"))}</dd>`;
     h += `<dt>Parent</dt><dd class="mono" title="${esc(V.parent || "")}">${V.parent ? esc(shortHash(V.parent)) : "none"}</dd>`;
     h += `<dt>Nodes, edges</dt><dd>${int(nodes.length)}, ${int(edges.length)}</dd></dl>`;
     const anchors = DATA.anchors || [];
     h += `<h3>On-chain</h3>`;
-    if (!anchors.length) h += `<p class="muted">Not yet. <span class="mono">mycylic publish${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts it on Base Sepolia, the test network.</p>`;
+    if (!anchors.length) h += S.private
+      ? `<p class="muted">Not yet, and only ever as its hash: it is private. <span class="mono">mycylic publish --hash-only${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts its hash on Base Sepolia.</p>`
+      : `<p class="muted">Not yet. <span class="mono">mycylic publish${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts it on Base Sepolia, the test network.</p>`;
     else {
       h += `<ul class="rows">`;
       for (const a of anchors) h += `<li><a class="mono" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.network)} · ${esc(a.mode)} · ${esc(shortHash(a.head))} ↗</a></li>`;
@@ -949,7 +1035,8 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   let found = [], active = 0;
   function search() {
     const q = find.value.trim().toLowerCase();
-    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q)).sort((a, b) => (b.share || 0) - (a.share || 0) || a.label.localeCompare(b.label)).slice(0, 8);
+    const said = (n) => (n.versions || []).some((v) => v.why.toLowerCase().includes(q));
+    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q) || said(n)).sort((a, b) => (b.share || 0) - (a.share || 0) || a.label.localeCompare(b.label)).slice(0, 8);
     active = 0;
     drawResults();
   }
@@ -1045,7 +1132,24 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   // ---------- start ----------
   let laidOut = false, readyFn;
   const ready = new Promise((r) => { readyFn = r; });
+  function zenHeader() {
+    $("#title").innerHTML = `<b>Your zen</b> · Irie · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = "Your zen · Mycylic";
+    const badge = $("#badge"), o = (DATA.outside || [])[0], a = (DATA.anchors || [])[0];
+    if (o) { badge.textContent = `Head on ${o.network}`; badge.href = o.url; badge.classList.add("on"); badge.title = "Its hash, and nothing else: open its transaction"; }
+    else if (a) { badge.textContent = `Hash on ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else { badge.textContent = "Private · not on-chain"; badge.removeAttribute("href"); badge.title = `mycylic anchor ${S.head || ""}`; }
+    $("#note").textContent = `${int(nodes.length)} zens · ${int(S.versions || 0)} versions`;
+    $(".legend").innerHTML = `<li><i class="k-address"></i>A zen you had</li><li><i class="k-token"></i>Your zen now</li><li><i class="k-pick"></i>Picked</li>`;
+    find.placeholder = "Find a zen by what changed";
+    find.setAttribute("aria-label", find.placeholder);
+    canvas.setAttribute("aria-label", `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
+    for (const dd of document.querySelectorAll("#keys dd")) {
+      dd.textContent = dd.textContent.replace("an address or name", "a zen by what changed").replace("account's transfers", "zen's changes").replace(/an account/g, "a zen").replace(/that account/g, "that zen");
+    }
+  }
   function header() {
+    if (ZEN) return zenHeader();
     const chain = S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "";
     $("#title").innerHTML = `<b>${esc(T.symbol || T.name || "Graph")}</b> on ${esc(chain)} · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
     document.title = `${T.symbol || "Graph"} on ${chain} · Mycylic`;
@@ -1084,7 +1188,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     const slice = () => {
       const s0 = now();
       while (now() - s0 < 12) { if (steps.next().done) { finish(); return; } }
-      if (now() - t0 > 150) { busy.hidden = false; busy.textContent = `Laying out ${int(nodes.length)} accounts…`; }
+      if (now() - t0 > 150) { busy.hidden = false; busy.textContent = `Laying out ${int(nodes.length)} ${WHAT.many}…`; }
       setTimeout(slice, 0);
     };
     slice();
