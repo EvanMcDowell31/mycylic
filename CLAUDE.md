@@ -31,13 +31,17 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - **Signatures:** ML-DSA-87 with a per-install key never tied to a person.
   - **Libraries:** prefer libcrux (formally verified). RustCrypto `ml-dsa` had CVE-2026-24850. Neither is audited, so pin versions and check advisories. The full plan is in `docs/PLAN.md`.
 - **Local and anonymous by default.** Mycylic's local uses are "not for collecting identity", "local and anonymous by default", and Mycylic "will never collect any data on any users". The token graphs are "a separate thing all together": public chain data about public addresses.
-- **Anchoring an outside hash** (`mycylic anchor`, planned) is opt-in and hash-only. Its first user is Irie's sidebar chain (Irie's `docs/proposals/local-chain.md`).
+- **Irie's zen tracks with Mycylic (owner, 21 Nov).** `mycylic import irie-zen` graphs zen's versions (format `irie-zen/1`, defined in Irie's `docs/proposals/zen.md` §4 and §9).
+  - The format belongs to Irie. Read only what `irie ctl zen export` and `irie ctl zen log --json` print, never Irie's files, and ask Irie for anything more.
+  - A zen is private: its graph stays in `.mycylic/`, and only hashes of it go on-chain.
+- **Anchoring an outside hash** (`mycylic anchor`, built 21 Nov) is opt-in and hash-only. Its first user is zen's newest version, then Irie's sidebar chain (Irie's `docs/proposals/local-chain.md`). Irie never signs: the owner runs the command.
 - **Rust**, per the owner's rule for everything new (the rust-stack skill).
 - **Licence: not decided yet.** Canopy uses FSL-1.1-ALv2. Ask when the repo first goes to GitHub.
 
 ## Rules
 
-- **Public chains are public forever.** Full graph data goes on-chain only when all of it is already public, such as token holders and transfers. Notes, markets and anything private get hash-only anchors, and only on the owner's word.
+- **Public chains are public forever.** Full graph data goes on-chain only when all of it is already public, such as token holders and transfers. Notes, markets, a zen and anything private get hash-only anchors, and only on the owner's word. A graph whose `source.private` is true can't be published whole.
+- **Tests use made-up data:** never the owner's real zen, notes or markets. The zen tests run a fake Irie over `tests/it/fixtures/`.
 - **No identity enrichment.** Never link a wallet to a real person beyond what the chain publishes, such as ENS names and explorer tags. No doxxing.
 - **Never collect anything about users.** No telemetry. No names, emails, account ids, host names or serials in a version. Nothing leaves the Mac unless the person runs a command that sends it, and servers listen on 127.0.0.1 only.
 - **Keys stay out of the repo.** The testnet key lives in `~/.config/mycylic/` (mode 0600) and is never printed. Mycylic never asks for or stores a seed phrase. Mainnet signing comes later, through a wallet the owner controls.
@@ -61,30 +65,33 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - `getrandom` for the testnet key
 - RLP and EIP-1559 encoding are written by hand (`src/rlp.rs`, `src/tx.rs`) and checked against published vectors: EIP-155's example, wallet-core's signed EIP-1559 transaction, go-ethereum's Clef sample.
 - The viewer is one self-contained HTML page, like markets-tree's `index.html`: vanilla JS, no build step, using the fluid traversal ways from the fluid-graph-navigation skill.
-- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` run moved) and `anchors/<hash>.json` (on-chain transactions, recorded beside a version).
+- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` or `import` run moved), `anchors/<hash>.json` (on-chain transactions, recorded beside a version) and `anchors/outside/<hex>.json` (outside hashes put on-chain by `mycylic anchor`).
+- Canonical JSON is RFC 8785 for integers within ±2^53 (`src/canon.rs`), the same rules as Irie's zen versions.
 
 ## Commands
 
 Start with `export PATH="$HOME/.cargo/bin:$PATH"`.
 
 - **Gates:** `cargo fmt --check`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo clippy --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo test`.
-- **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`). All integration tests share one binary, `tests/it/`.
-- **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844 and skips when `headless_shell` isn't installed. Screenshot a page: `"$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-mac/headless_shell | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
+- **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`, `zen::`, `anchor::`). All integration tests share one binary, `tests/it/`.
+- **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844, for a token and for a zen, and skips when `headless_shell` isn't installed. Screenshot a page: `"$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-mac/headless_shell | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
 - **The CLI** (`target/debug/mycylic`; `mycylic help` lists everything):
   - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads PublicNode, then 1RPC.
+  - `mycylic import irie-zen`: graph Irie's zen from `irie ctl zen export` (or `-` for stdin, or a file), under the ref `irie-zen`.
   - `mycylic log`: versions, newest first.
   - `mycylic view`: http://127.0.0.1:6929/, this Mac only. `--out graph.html` writes the page instead.
   - `mycylic address`: the testnet address, `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. The key is in `~/.config/mycylic/testnet.key`.
-  - `mycylic publish [REF]`: puts the version on Base Sepolia. Add `--hash-only` for private or big graphs.
-  - `mycylic fetch TX`: rebuilds a version from the chain alone.
-  - `mycylic verify [REF]`: checks the recorded transactions.
-- **Test endpoints:** `--api URL` (Blockscout) and `--rpc URL` (JSON-RPC) point any command at a fake or another node. `MYCYLIC_CONFIG_DIR` moves the key's folder.
+  - `mycylic publish [REF]`: puts the version on Base Sepolia. Add `--hash-only` for private or big graphs (a private one goes only that way).
+  - `mycylic anchor sha512:HEX`: puts another tool's SHA-512 name on Base Sepolia, the hash and nothing else, such as zen's newest version (the import prints the command).
+  - `mycylic fetch TX`: rebuilds a version from the chain alone, or names the outside hash an anchor carries.
+  - `mycylic verify [REF | sha512:HEX]`: checks the recorded transactions.
+- **Test endpoints:** `--api URL` (Blockscout) and `--rpc URL` (JSON-RPC) point any command at a fake or another node. `MYCYLIC_CONFIG_DIR` moves the key's folder. `IRIE_BIN` picks the Irie that `import irie-zen` runs.
 
 ## What waits on the owner
 
 Ask for each one in a single step when you reach it, never earlier:
 
-- **Base Sepolia test ETH** for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`, from a faucet (most need a sign-in). Asked on 21 Nov. A UNI publish needs at most 0.00005 ETH.
+- **Base Sepolia test ETH** for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`, from a faucet (most need a sign-in). Asked on 21 Nov. A UNI publish needs at most 0.00005 ETH, and an anchor about 0.0000003.
 - **Mainnet:** the owner's wallet and go, after M1.
 - **GitHub and a licence,** when the owner wants the repo off this Mac.
 - **The clinamenco.com product page** (`docs/products/mycylic/` in `~/Workspaces/Home/clinamen-site`), once M1 has something to show.

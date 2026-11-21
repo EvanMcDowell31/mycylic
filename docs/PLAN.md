@@ -4,14 +4,15 @@
 
 ## Where M1 stands (2026-11-21)
 
-- **Built and tested:** every command below works. 50 unit and 12 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout and a strict fake node, and include the viewer driven headless at desktop and phone sizes.
+- **Built and tested:** every command below works. 63 unit and 25 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout, a strict fake node and a fake Irie, and include the viewer driven headless at desktop and phone sizes, for a token and for a zen.
+- **Also built (21 Nov):** `mycylic import irie-zen`, which graphs Irie's zen, and `mycylic anchor`, which puts another tool's SHA-512 name on-chain and nothing else (both below).
 - **Live:**
   - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
   - **The repo's own store:** UNI is in `.mycylic/` (gitignored) as `eth-uni`, regraphed after the switch to SHA-512 names: `0xae8d62af…aaa7f43a`, 236 nodes, 264 edges.
   - `mycylic token base 0x9401…8631` graphed AERO from PublicNode (100 transfers: 46 nodes, 50 edges) in 8 s.
 - **Publish against the real Base Sepolia node:** it ran as far as the balance check: chain id, nonce, fees, a gas estimate per chunk, and signing. It stopped there because the key holds no test ETH yet, and nothing was sent.
 - **Waits on the owner:**
-  - Test ETH for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. Once it's there, `publish` then `fetch` on Base Sepolia completes done-when 2.
+  - Test ETH for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. Once it's there, `publish` then `fetch` on Base Sepolia completes done-when 2, and `mycylic anchor` can put zen's head on-chain.
 
 
 ## Commands
@@ -19,11 +20,13 @@
 | Command | What it does |
 |---|---|
 | `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Ethereum comes from Blockscout; Base from PublicNode, then 1RPC. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
+| `mycylic import irie-zen [- \| FILE] [--name REF]` | Graphs Irie's zen: runs `irie ctl zen log -n 1 --json` and `irie ctl zen export`, or reads an export on stdin (`-`) or from a file. Checks every version, then saves the graph under `irie-zen` and moves `HEAD`. It stays on this Mac. |
 | `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, the parent, and each on-chain anchor with its explorer link. |
 | `mycylic view [<ref>] [--out FILE.html] [--port N]` | Serves the viewer on `127.0.0.1:6929`. Each load reads the ref again, so a new `token` run shows on reload, and `/v/<hash>` shows any version. `--out` writes one self-contained page instead. |
-| `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. |
-| `mycylic fetch <tx-hash> [--network base-sepolia] [--name REF]` | Rebuilds a version from chain data alone, checks its hash, and saves it. For a hash-only anchor, it confirms the hash when the store holds that version. |
-| `mycylic verify [<ref>]` | Re-reads every recorded anchor. Each must carry this version byte for byte, and every one of its transactions must have succeeded. |
+| `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. A private graph, such as a zen, goes only with `--hash-only`. |
+| `mycylic anchor <sha512:HEX> [--network base-sepolia] [--again]` | Puts another tool's SHA-512 name on-chain, the hash and nothing else, and records it in `.mycylic/anchors/outside/`. |
+| `mycylic fetch <tx-hash> [--network base-sepolia] [--name REF]` | Rebuilds a version from chain data alone, checks its hash, and saves it. For a hash-only anchor, it confirms the hash when the store holds that version. For an outside anchor, it names the hash and keeps nothing. |
+| `mycylic verify [<ref> \| <sha512:HEX>]` | Re-reads every recorded anchor of a version, or of an outside hash. Each must carry it byte for byte, and every one of its transactions must have succeeded. |
 | `mycylic address` | Prints the testnet address, making the key on first use (`~/.config/mycylic/testnet.key`, mode 0600, folder 0700). |
 
 - A `<ref>` is a ref name, a full hash, or `0x` with at least six hex digits.
@@ -33,22 +36,25 @@
 ## Graph format, version 2
 
 - **A version** is canonical JSON: `{"created","edges","format":"mycylic/2","nodes","parent","source"}`.
-  - The writer itself sorts keys by their bytes at every depth, so the order holds even if a crate turns on serde_json's `preserve_order`. There's no whitespace, and integers are the only numbers (floats are refused).
+  - Canonical means RFC 8785 for integers within ±2^53: keys sorted by UTF-16 code units at every depth (byte order for every key below U+E000), no whitespace, only the escapes JSON requires, and no floats. The writer sorts keys itself, so the order holds even if a crate turns on serde_json's `preserve_order`. RFC 8785's own key-order and string examples are tests.
+  - Irie's zen versions follow the same rules, so one writer checks both.
   - Nodes are sorted by `id`, edges by `(from, to, kind)`, and tags within a node.
 - **A node:**
-  - `id`: chain-prefixed and lower case, such as `eth:0x1f98…`
-  - `kind`: `address`, `contract` or `token`
+  - `id`: chain-prefixed and lower case, such as `eth:0x1f98…`; for a state, its `sha512:` digest
+  - `kind`: `address`, `contract`, `token`, or `state` (one state of a history kept elsewhere, such as a zen)
   - `label`
   - `tags`: sorted explorer tag slugs, plus `scam` and, on Base, `eip-7702`
   - `balance` and `share` (basis points of supply, rounded down) appear only for holders, whose balances were fetched.
+  - A state has `settings` (whose canonical bytes must hash to its id), `versions` (each `{name, created, why}`, oldest first) and `kept` (seconds, before a later version replaced it).
 - **Labels** are only what an explorer publishes: the ENS name, else the highest-ordinal `name` tag, else a verified contract's name, else a short checksummed hash such as `0x1f98…F984`. On Base, every label is a short hash.
 - **An edge** is `transfer` for each (from, to) pair, with `count`, `total` (a decimal string summed exactly), and `first` and `last` (RFC 3339, UTC, to the second).
+  - Between states it's a `step`, with no `total` and with `steps`: each version that made that change, with its why.
 - **Zero-value transfers are left out**, since they move nothing and are the usual tool of address poisoning. Their count goes in `source.transfers.zero`.
-- **`source`** for a token: `kind: "token"`, `chain`, `api`, `token{address,name,symbol,decimals,supply}`, `holders{basis,count,total?}` and `transfers{count,zero,first_block,last_block}`.
+- **`source`** for a token: `kind: "token"`, `chain`, `api`, `token{address,name,symbol,decimals,supply}`, `holders{basis,count,total?}` and `transfers{count,zero,first_block,last_block}`. For a zen, see below.
   - `holders.basis` is `top`, the explorer's ranking.
   - On Base it's `seen`: the largest balances among the addresses in the fetched transfers.
 - **The version hash** is SHA-512 of the canonical bytes, as `0x` and 128 hex digits (CNSA 2.0; checked against FIPS 180-2's vectors). A test pins one hash and checks that shuffled input gives the same bytes. Version 1 named versions by keccak-256. It was never published, and stores of it are no longer read.
-- **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. Beside it are `refs/<name>`, `HEAD` and `anchors/<hash>.json`, which hold what was learned after hashing.
+- **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. Beside it are `refs/<name>`, `HEAD` (the ref the last `token` or `import` moved) and `anchors/<hash>.json`, which hold what was learned after hashing, and `anchors/outside/<hex>.json` for outside hashes.
 
 ## On-chain encoding, format 2
 
@@ -56,7 +62,7 @@
 |---|---|---|
 | 0 | 4 | `MYCY` |
 | 4 | 1 | format, `2` |
-| 5 | 1 | flags: bit 0 is hash-only. Bit 1 is kept for outside anchors (see below) and bit 2 for compression; the rest must be 0. |
+| 5 | 1 | flags: bit 0 is hash-only. Bit 1 is an outside anchor, which also needs bit 0 and has no parent (see `mycylic anchor`). Bit 2 is kept for compression; the rest must be 0. |
 | 6 | 2 | chunk index i, big-endian, from 0 |
 | 8 | 2 | chunk count n |
 | 10 | 64 | version hash, SHA-512 |
@@ -88,17 +94,20 @@
   - Contracts are squares. Exchanges, the token and mint/burn addresses have their own marks, and accounts flagged as scams are dimmed.
   - Transfers bend to their right with a middle arrow, so A→B and B→A stay apart.
 - **Panel:** for an account: balance, share, sent and received, the time seen, its counterparties, and an explorer link. With no pick, the overview: token facts, the largest holders, this version, its anchors and earlier versions. A badge says whether the version is on-chain.
+- **A zen:** each zen is a dot whose area follows how long it was kept. The one in use now keeps counting and is in the accent colour. Edges get wider with the number of steps. Picking a zen shows its settings, its versions and the changes to and from it, each with its why. The overview lists every change and says where zen's newest version is on-chain, or gives the `mycylic anchor` command. The badge reads "Private · not on-chain" until an anchor exists.
 
 ## Tests
 
-- **Unit:** canonical JSON and hash stability, SHA-512 (FIPS 180-2's examples), RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
+- **Unit:** canonical JSON and hash stability (RFC 8785's examples), SHA-512 (FIPS 180-2's examples), RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
 - **Integration, one binary (`tests/it/`):**
   - **Fake Blockscout:** real `next_page_params` shapes, and every User-Agent checked to be `mycylic/0.1`.
   - **Fake node:** decodes every raw transaction and recovers its sender. It checks chain id, nonce, size, gas and funds, then mines it.
   - **Round trips:** publish then fetch into an empty store gives the same hash (five chunks), and hash-only works.
   - **Refusals:** a node claiming chain 8453, an empty key, and a node that lies about a chunk.
   - **Token runs:** on both chains, including a node that refuses wide log ranges and an NFT.
-  - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes. The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors.
+  - **Irie's zen:** a made-up seven-version zen (`tests/it/fixtures/`, written by `make-irie-zen.sh`, whose names come from `shasum -a 512`, not Mycylic). It is imported from a file, from stdin through the real binary, and from a fake Irie. Tests cover a broken chain refused whole with the line named, an export cut short, Irie failing, re-imports, and a zen that goes on-chain only as a hash.
+  - **Anchors:** the calldata is the header and the hash, nothing else. `verify` and `fetch` read it back. Malformed names, mainnets, a node on another chain and an empty key are refused.
+  - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes, for a token (before and after publishing) and for a zen (before and after anchoring its head). The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors. For a zen it also checks the accent colour, the settings, versions and whys in the panel, and the badge.
 
 ## Done when
 
@@ -111,7 +120,7 @@
 - **M2:** Base mainnet, on the owner's wallet and go.
 - **M3:** an Obsidian vault as a graph. It's private: kept in an encrypted vault (below), with hash-only anchors.
 - **M4:** the markets-tree graph in Mycylic. Also private, in a vault, with hash-only anchors.
-- **Later, opt-in:** `mycylic anchor` for an outside hash (below).
+- **Built early, opt-in:** `mycylic anchor` for an outside hash, and Irie's zen as a graph (below).
 - **M5:** version control.
 - **Alongside:** the clinamenco.com product page.
 
@@ -147,15 +156,46 @@ The owner asked to "absolutely max the security and privacy of the user - like p
   - **Avoid aws-lc-rs:** it pulls cmake.
 - **Open:**
   - Which crate reaches the Keychain from Rust: `security-framework`, or the `security` command.
-  - Whether a hash-only anchor of a private graph should commit to SHA-512(salt ‖ version hash), with a random salt kept in the vault. A private graph built from public sources, as markets-tree is, can be guessed. Its bare hash would confirm a right guess, and a salted commitment wouldn't.
+  - Whether a hash-only anchor of a private graph should commit to SHA-512(salt ‖ version hash), with a random salt kept in the vault. A private graph built from public sources, as markets-tree is, can be guessed. Its bare hash would confirm a right guess, and a salted commitment wouldn't. The same goes for an outside hash of something small, such as a zen with one version (below).
 
-## `mycylic anchor`: an outside hash, opt-in (planned)
+## Irie's zen (built 2026-11-21)
 
-- **What:** `mycylic anchor <0x and 128 hex digits> [--network base-sepolia]`. It puts another tool's 64-byte hash on-chain, hash-only.
-  - It uses the format 2 calldata with flags bit 0 (hash-only) and bit 1 (outside). There's no parent and no graph.
-  - It records the anchor beside the hash in `.mycylic/anchors/outside/`. `fetch` then reports "anchors an outside hash" and stores nothing.
-- **First user:** Irie's sidebar chain. In Irie's proposal (`docs/proposals/local-chain.md`, commit 19b733a in the Irie repo), Irie keeps its sidebar, groups and spaces as a local SHA-512 chain in an AES-256-GCM vault. With `chain.anchor` turned on (off by default), it hands its head (`irie ctl chain head`) to an anchoring tool. Irie never signs a transaction and holds no keys or funds.
-- **Opt-in:** nothing is anchored unless the person runs the command or turns anchoring on. Only the hash goes out.
+The owner asked on 21 Nov for zen's versions, the settings of Irie's calm mode, to "track with mycylic". Irie defines the format in public (`docs/proposals/zen.md` §4 and §9 in the Irie repo). Mycylic reads only what Irie's own commands print, never Irie's files, which are sealed.
+
+- **The format, `irie-zen/1`:**
+  - `irie ctl zen export` prints one version a line, oldest first. Each line is that version's exact RFC 8785 bytes: `{"created","format":"irie-zen/1","parent"?,"why","zen":{...}}`.
+  - A version's name is `sha512:` and the SHA-512 of its line. `parent` names the line before.
+  - A version's state is the digest of its canonical `zen` object alone, so going back to an earlier zen makes a new version on an old state.
+- **The checks:** every line must be canonical (so its SHA-512 is its name), say `irie-zen/1`, be created to the second, hold a zen object, and name the line before as its parent. The first line that fails refuses the whole export, and the error names that line.
+  - Read from Irie, the import runs `irie ctl zen log -n 1 --json` first, then the export. The export must hold that newest version with the state Mycylic works out. This catches an export cut short, and any disagreement about the bytes.
+  - On stdin or from a file, nothing vouches for the last line but its form and the line before it.
+- **The graph:**
+  - Each state is a node: its digest is the id, the why of the first version that had it is the label, and it holds `settings`, `versions` and `kept`.
+  - Each pair of states with steps between them is a `step` edge, listing every step with its why.
+  - `created` is the newest version's time, so the same zen always makes the same graph, and the time of the import isn't recorded.
+  - `source`: `kind: "irie-zen"`, `format`, `private: true`, `versions`, `states`, `first`, `head` (the newest version), `now` (its state) and `since`.
+- **Importing again:**
+  - A zen already imported changes nothing.
+  - A newer zen makes a version whose parent is the last graph.
+  - An older export is refused.
+  - A zen that started over (Irie sets aside a vault its key can't open) follows the last graph, with a note.
+- **Private:** the graph stays in `.mycylic/`, and the viewer serves it on 127.0.0.1 only. `publish` refuses to put a private graph on-chain whole, and `publish --hash-only` sends only its hash.
+- **Finding Irie:** `IRIE_BIN` (set in Irie's own sessions), else `irie` on the PATH, else `~/.local/share/irie/bin/irie`.
+- **Asked of Irie:** nothing yet. If Mycylic ever needs more from the format, it says what and asks, rather than reading Irie's internals.
+
+## `mycylic anchor`: an outside hash, opt-in (built 2026-11-21)
+
+- **What:** `mycylic anchor sha512:<128 hex> [--network base-sepolia] [--again]` puts another tool's SHA-512 name on Base Sepolia, the hash and nothing else.
+  - It sends one transaction whose calldata is the format 2 header alone: flags bit 0 (hash-only) and bit 1 (outside), the 64-byte hash, no parent and no payload. That's 138 bytes, about 27,000 gas with the margin.
+  - It records the anchor in `.mycylic/anchors/outside/<hex>.json`. `verify sha512:…` reads it back, and `fetch` reports "anchors an outside hash" and keeps nothing.
+  - Given a Mycylic version's `0x` name, it points to `publish --hash-only`, which anchors a version with its parent.
+- **Users:**
+  - Zen's newest version is the first. `mycylic import irie-zen` prints the command for it.
+  - Then Irie's sidebar chain (`docs/proposals/local-chain.md`). With `chain.anchor` on (it's off by default), Irie hands its head to an anchoring tool. Irie never signs a transaction and holds no keys or funds.
+- **Opt-in:** nothing is anchored unless the person runs the command. Only the hash goes out.
+- **What a bare hash can give away:** a zen version's name covers its time to the second, its why and its parent.
+  - With other versions behind it, a guess has to get the whole chain right at once, which is out of reach.
+  - A zen with only its first version is a small space: about 250,000 settings, a time and a stock why. Its anchor could confirm a patient guess at those settings, so anchor a zen once it has a few versions behind it. The open salted-commitment question above covers this case too.
 
 ## Data notes (checked 2026-11-21)
 

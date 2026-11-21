@@ -48,3 +48,6 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | Playwright `headless_shell` | https://playwright.dev | Apache-2.0 | Tests only: the viewer is driven headless, with no window (`tests/it/viewer.rs`) |
 | Howard Hinnant, chrono-compatible date algorithms | https://howardhinnant.github.io/date_algorithms.html | Public domain | `days_from_civil` and `civil_from_days` in `src/time.rs` |
 | RFC 3339 | https://www.rfc-editor.org/rfc/rfc3339 | IETF Trust | The time format in versions |
+| RFC 8785, JSON Canonicalization Scheme | https://www.rfc-editor.org/rfc/rfc8785 | IETF Trust | Canonical JSON's key order (UTF-16 code units) and escapes; its §3.2.2.2 and §3.2.3 examples are tests in `canon.rs` |
+| OCI image spec, digests | https://github.com/opencontainers/image-spec/blob/main/descriptor.md#digests | Apache-2.0 | The `sha512:<hex>` form of outside names, as Irie writes them |
+| Irie, `docs/proposals/zen.md` §4 and §9 (the owner's own) | https://github.com/irie-people/irie/blob/main/docs/proposals/zen.md | Apache-2.0 | The `irie-zen/1` export that `import irie-zen` reads, and `irie ctl zen export` and `log --json`; no code copied |

@@ -11,4 +11,12 @@ mycylic publish                                                 # put it on Base
 mycylic fetch <tx-hash>                                         # rebuild it from the chain alone
 ```
 
-Every version is canonical JSON named by its keccak-256 hash and linked to its parent, like a git commit. See `docs/PLAN.md` for the format, the on-chain layout and where M1 stands.
+Irie's zen, the settings of Irie's calm mode, tracks here too. It's private, so only its hash goes on-chain:
+
+```sh
+mycylic import irie-zen               # graph zen's versions from `irie ctl zen export`, every hash checked
+mycylic view                          # each zen you've had, sized by how long you kept it
+mycylic anchor sha512:<zen's head>    # put that hash, and nothing else, on Base Sepolia
+```
+
+Every version is canonical JSON (RFC 8785) named by its SHA-512 hash and linked to its parent, like a git commit. See `docs/PLAN.md` for the format, the on-chain layout and where M1 stands.
