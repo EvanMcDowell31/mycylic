@@ -1,3 +1,3 @@
-fn main() {
-    eprintln!("mycylic: the commands come in the next commits");
+fn main() -> std::process::ExitCode {
+    mycylic::cli::main()
 }
