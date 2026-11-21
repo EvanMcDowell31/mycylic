@@ -80,7 +80,7 @@ impl Rpc {
                         text.trim().chars().take(120).collect::<String>()
                     );
                 }
-                let wait = asked.unwrap_or_else(|| http::backoff(attempt));
+                let wait = http::patience(asked, attempt);
                 eprintln!("  {host} is busy ({status}); waiting {} s", wait.as_secs());
                 tokio::time::sleep(wait).await;
                 attempt += 1;

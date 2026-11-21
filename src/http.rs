@@ -77,6 +77,12 @@ pub fn backoff(attempt: u32) -> Duration {
     Duration::from_secs((1u64 << attempt.min(5)).min(30))
 }
 
+/// How long to wait before trying again: what the server asks, but never less than the backoff,
+/// so a server that keeps saying "one second" while still refusing gets about a minute in all.
+pub fn patience(asked: Option<Duration>, attempt: u32) -> Duration {
+    asked.unwrap_or_default().max(backoff(attempt))
+}
+
 /// The host of a URL, for messages.
 pub fn host(url: &str) -> &str {
     let rest = url.split("://").nth(1).unwrap_or(url);
@@ -93,6 +99,14 @@ mod tests {
         assert_eq!(host("https://mainnet.base.org/x?y"), "mainnet.base.org");
         assert_eq!(backoff(0), Duration::from_secs(1));
         assert_eq!(backoff(9), Duration::from_secs(30));
+        assert_eq!(
+            patience(Some(Duration::from_secs(1)), 3),
+            Duration::from_secs(8)
+        );
+        assert_eq!(
+            patience(Some(Duration::from_secs(20)), 0),
+            Duration::from_secs(20)
+        );
     }
 
     #[tokio::test(start_paused = true)]

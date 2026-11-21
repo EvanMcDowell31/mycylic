@@ -60,8 +60,7 @@ impl Blockscout {
                         attempt + 1
                     );
                 }
-                let wait =
-                    http::asked_wait(resp.headers()).unwrap_or_else(|| http::backoff(attempt));
+                let wait = http::patience(http::asked_wait(resp.headers()), attempt);
                 eprintln!("  {host} is busy ({status}); waiting {} s", wait.as_secs());
                 tokio::time::sleep(wait).await;
                 attempt += 1;
