@@ -35,5 +35,10 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | Base docs, Throughput and Limits | https://docs.base.org/specifications/transactions/throughput-and-limits | Docs | The 2^24 gas cap per transaction (EIP-7825, on Base Sepolia since 20 Apr 2026) that bounds a chunk |
 | EIP-7623, calldata floor cost | https://eips.ethereum.org/EIPS/eip-7623 | CC0 | `intrinsic_gas` in `anchor.rs` |
 | go-ethereum legacypool `txMaxSize` (128 KiB) | https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go | LGPL-3.0 | Why a chunk stays near 100 kB |
+| d3-force (Mike Bostock) | https://github.com/d3/d3-force | ISC | The viewer's layout follows its scheme (velocity Verlet, Barnes–Hut many-body with θ² = 0.81, link strength 1/min degree, collision); re-implemented, no code copied |
+| d3-interpolate `interpolateZoom` | https://github.com/d3/d3-interpolate | ISC | The form of the camera's zoom-and-pan path |
+| van Wijk and Nuij, "Smooth and efficient zooming and panning" (InfoVis 2003) | https://doi.org/10.1109/INFVIS.2003.1249004 | Paper | The camera's flight path, ρ = √2 |
+| markets-tree viewer (the owner's own) | `~/Workspaces/Home/markets-tree/viewer/app.js` | The owner's | The camera, pointer and wheel handling, pick by distance, arrow-key steps and the history trail, adapted; none of its data |
+| Playwright `headless_shell` | https://playwright.dev | Apache-2.0 | Tests only: the viewer is driven headless, with no window (`tests/it/viewer.rs`) |
 | Howard Hinnant, chrono-compatible date algorithms | https://howardhinnant.github.io/date_algorithms.html | Public domain | `days_from_civil` and `civil_from_days` in `src/time.rs` |
 | RFC 3339 | https://www.rfc-editor.org/rfc/rfc3339 | IETF Trust | The time format in versions |

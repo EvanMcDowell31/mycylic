@@ -16,6 +16,7 @@ use crate::key::TestnetKey;
 use crate::network::{BASE_SEPOLIA, Network};
 use crate::rpc::Rpc;
 use crate::store::{self, Anchor, Store};
+use crate::view as viewer;
 use crate::{Context, Error, Result, bail, time};
 
 pub const USAGE: &str = "\
@@ -101,6 +102,7 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     match cmd.as_str() {
         "token" => token(rest, env, out).await,
         "log" => log(rest, env, out),
+        "view" => view(rest, env, out).await,
         "address" => address(rest, env, out),
         "publish" => publish(rest, env, out).await,
         "fetch" => fetch(rest, env, out).await,
@@ -250,6 +252,45 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     writeln!(out, "  see it: mycylic view {name}")?;
     writeln!(out, "  put it on-chain: mycylic publish {name}")?;
     Ok(())
+}
+
+// ---------- view ----------
+
+/// The viewer's port unless --port says otherwise: MYCY on a phone's keypad.
+pub const VIEW_PORT: u16 = 6929;
+
+async fn view(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["out", "port"], &[])?;
+    f.at_most(1)?;
+    let store = env.store();
+    let spec = f.pos.first().cloned();
+    let (hash, name) = store.resolve(spec.as_deref())?;
+    let name = name.or_else(|| match spec {
+        None => store.head().ok().flatten(),
+        Some(_) => None,
+    });
+    if let Some(path) = f.val("out") {
+        let html = viewer::page(&store, &hash, name.as_deref(), false)?;
+        let path = env.cwd.join(path);
+        store::write_atomic(&path, html.as_bytes())?;
+        writeln!(
+            out,
+            "wrote {} ({} kB), a page that needs nothing else",
+            path.display(),
+            html.len() / 1024
+        )?;
+        return Ok(());
+    }
+    let port = u16::try_from(f.count("port", VIEW_PORT.into(), 0, 65_535)?).unwrap_or(VIEW_PORT);
+    let listener = viewer::bind(port).await?;
+    let addr = listener.local_addr()?;
+    writeln!(
+        out,
+        "viewing {} at http://{addr}/ (on this Mac only; Ctrl-C stops it)",
+        name.as_deref().unwrap_or(&hash)
+    )?;
+    out.flush()?;
+    viewer::serve(listener, viewer::router(env.cwd.clone(), spec)).await
 }
 
 // ---------- address ----------

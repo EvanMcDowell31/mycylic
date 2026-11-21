@@ -1,0 +1,1107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mycylic</title>
+<style>
+:root {
+  --bg: #f5f4ef; --panel: #ffffff; --ink: #1c222a; --muted: #67717d; --line: #dcdfe3; --chip: #eef0f2;
+  --edge: 44, 56, 70; --halo: rgba(245, 244, 239, 0.92);
+  --node: #5d6d80; --contract: #c07a16; --exchange: #0d8b84; --token: #6a4ed6; --null: #9aa3ad; --scam: #c23b2e;
+  --pick: #e2552c; --near: #ee9c52; --hover: #4f86c6; --ok: #1f8a4c;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #171b21; --ink: #e7e9ec; --muted: #9aa3ad; --line: #2a3038; --chip: #222831;
+    --edge: 196, 208, 222; --halo: rgba(17, 20, 24, 0.9);
+    --node: #8ea0b4; --contract: #e2a246; --exchange: #3cc3ba; --token: #9e88ff; --null: #6c757f; --scam: #ef6a5b;
+    --pick: #ff7b52; --near: #f5b46c; --hover: #82b2ea; --ok: #4cc27d;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.45 var(--font); display: flex; flex-direction: column; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+a { color: var(--hover); }
+.top { display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); height: 46px; flex: 0 0 46px; }
+.brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
+.mark { font-weight: 700; letter-spacing: 0.02em; flex: 0 0 auto; }
+.title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.title b { color: var(--ink); font-weight: 600; }
+.finder { position: relative; flex: 0 1 300px; }
+.finder input { width: 100%; padding: 5px 30px 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); outline: none; }
+.finder input:focus { border-color: var(--hover); }
+.finder kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; pointer-events: none; }
+.results { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.14); padding: 4px; max-height: 320px; overflow: auto; }
+.results button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.results button[aria-selected="true"], .results button:hover { background: var(--chip); }
+.results small { color: var(--muted); font-family: var(--mono); }
+.badge { flex: 0 0 auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; white-space: nowrap; }
+.badge.on { color: var(--ok); border-color: currentColor; }
+.panes { flex: 1 1 auto; display: flex; min-height: 0; }
+.stage { position: relative; flex: 1 1 auto; min-width: 0; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: default; outline: none; }
+#map.dragging { cursor: grabbing; }
+#map:focus-visible { box-shadow: inset 0 0 0 2px var(--hover); }
+.side { flex: 0 0 340px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.trail { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.trail .t-btn { border: 1px solid var(--line); background: var(--bg); border-radius: 5px; width: 24px; height: 22px; cursor: pointer; padding: 0; }
+.trail .t-btn:disabled { opacity: 0.35; cursor: default; }
+.trail svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.crumbs { display: flex; gap: 4px; list-style: none; margin: 0 0 0 4px; padding: 0; overflow: hidden; white-space: nowrap; }
+.crumbs li { overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.crumbs li + li::before { content: "›"; color: var(--muted); margin-right: 4px; }
+.crumbs button { border: 0; background: none; padding: 0; color: var(--hover); cursor: pointer; }
+.crumbs [aria-current] { color: var(--ink); font-weight: 600; }
+.details { flex: 1 1 auto; overflow: auto; padding: 12px 14px 20px; outline: none; }
+.details h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
+.details h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+.chip.k-contract { color: var(--contract); } .chip.k-exchange { color: var(--exchange); } .chip.k-token { color: var(--token); } .chip.k-scam { color: var(--scam); }
+.addr { font: 12px var(--mono); word-break: break-all; color: var(--muted); user-select: all; }
+dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 0; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows button { display: grid; grid-template-columns: 16px 1fr auto; align-items: baseline; gap: 6px; width: 100%; text-align: left; border: 0; background: none; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+.rows button:hover, .rows button:focus-visible { background: var(--chip); outline: none; }
+.rows .dir { color: var(--muted); font-size: 11px; }
+.rows .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows .amt { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.note { position: absolute; left: 12px; top: 10px; margin: 0; font-size: 12px; color: var(--muted); pointer-events: none; max-width: calc(100% - 24px); }
+.legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 6px 10px; list-style: none; font-size: 11px; color: var(--muted); background: var(--halo); border-radius: 8px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.legend .k-address { background: var(--node); } .legend .k-contract { background: var(--contract); border-radius: 2px; }
+.legend .k-exchange { background: var(--exchange); } .legend .k-token { background: var(--token); } .legend .k-pick { background: none; box-shadow: inset 0 0 0 2px var(--pick); }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.zoom button { min-width: 30px; height: 30px; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; cursor: pointer; padding: 0 8px; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); white-space: nowrap; transform: translate(12px, -50%); }
+.tip small { color: var(--muted); margin-left: 6px; }
+.keys { position: fixed; z-index: 10; right: 16px; bottom: 56px; width: min(380px, calc(100% - 32px)); max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.2); padding: 12px 16px; }
+.keys h2 { font-size: 13px; margin: 0 0 8px; }
+.keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 12px; }
+.keys dt { font-family: var(--mono); white-space: nowrap; }
+.keys dd { margin: 0; color: var(--muted); }
+.busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+@media (max-width: 900px) {
+  .panes { flex-direction: column; }
+  .stage { flex: 1 1 58%; }
+  .side { flex: 0 0 42%; border-left: 0; border-top: 1px solid var(--line); }
+  .finder { flex: 1 1 140px; }
+  .top { gap: 10px; padding: 0 10px; }
+  .legend { display: none; }
+}
+@media (max-width: 560px) { .title { display: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">Mycylic</span><span class="title" id="title"></span></div>
+  <div class="finder" role="search">
+    <input id="find" type="search" placeholder="Find an address or name" autocomplete="off" spellcheck="false"
+           aria-label="Find an address or name" aria-controls="results" aria-expanded="false" aria-autocomplete="list" role="combobox">
+    <kbd aria-hidden="true">/</kbd>
+    <div id="results" class="results" role="listbox" hidden></div>
+  </div>
+  <a id="badge" class="badge" target="_blank" rel="noopener"></a>
+</header>
+<main class="panes">
+  <section class="stage" aria-label="Graph">
+    <canvas id="map" tabindex="0" role="application" aria-roledescription="graph"
+            aria-label="Holders and transfers. Arrow keys step between connected accounts."></canvas>
+    <div id="busy" class="busy" hidden></div>
+    <div id="tip" class="tip" hidden></div>
+    <p id="note" class="note"></p>
+    <ul class="legend" aria-label="Key">
+      <li><i class="k-address"></i>Address</li>
+      <li><i class="k-contract"></i>Contract</li>
+      <li><i class="k-exchange"></i>Exchange</li>
+      <li><i class="k-token"></i>Token</li>
+      <li><i class="k-pick"></i>Picked</li>
+    </ul>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">&minus;</button>
+      <button type="button" id="fit" title="Fit the graph to the window (0)">Fit</button>
+      <button type="button" data-keys aria-expanded="false" aria-controls="keys" aria-label="Keys and gestures" title="Keys and gestures (?)">?</button>
+    </div>
+  </section>
+  <aside class="side" aria-label="Details">
+    <nav id="trail" class="trail" aria-label="Where you have been" hidden></nav>
+    <div id="details" class="details" tabindex="-1"></div>
+  </aside>
+</main>
+<section id="keys" class="keys" role="dialog" aria-label="Keys and gestures" hidden>
+  <h2>Keys and gestures</h2>
+  <dl>
+    <dt>two-finger scroll</dt><dd>Move the graph</dd>
+    <dt>pinch, ⌘ scroll</dt><dd>Zoom about the pointer</dd>
+    <dt>drag</dt><dd>Move the graph; a flick glides on</dd>
+    <dt>drag a dot</dt><dd>Move that account; it stays where you put it</dd>
+    <dt>click</dt><dd>Pick an account; click empty space to clear</dd>
+    <dt>double-click</dt><dd>Zoom in, or frame an account</dd>
+    <dt>← ↑ → ↓</dt><dd>Step along the picked account's transfers</dd>
+    <dt>⇧ + arrows</dt><dd>Move the graph</dd>
+    <dt>+ − 0</dt><dd>Zoom in, out, fit</dd>
+    <dt>Enter</dt><dd>Frame the pick</dd>
+    <dt>Esc</dt><dd>Clear the pick</dd>
+    <dt>/</dt><dd>Find an address or name</dd>
+    <dt>⌘[ ⌘]</dt><dd>Back and forward through what you looked at</dd>
+    <dt>?</dt><dd>This card</dd>
+  </dl>
+</section>
+<script type="application/json" id="data">__MYCYLIC_DATA__</script>
+<script>
+/* Mycylic's viewer: one page, vanilla JS, no dependencies. The motion and navigation follow the
+   markets-tree viewer: a two-finger scroll moves the paper, a pinch zooms about the pointer, the camera
+   flies and gives way to the hand, nodes are picked by distance, and every pick is a step in history. */
+(function () {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("data").textContent);
+  const V = DATA.version || { nodes: [], edges: [], source: {} };
+  const S = V.source || {}, T = S.token || {};
+  const $ = (s, el) => (el || document).querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const now = () => performance.now();
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+  const int = (v) => Number(v).toLocaleString("en-US");
+  const shortHash = (h) => (h ? h.slice(0, 8) + "…" + h.slice(-4) : "");
+
+  // ---------- amounts: decimal strings of base units, shown with BigInt so nothing rounds ----------
+  const DEC = Number(T.decimals || 0), SYM = T.symbol || "";
+  function units(s) {
+    if (s == null) return "—";
+    let v;
+    try { v = BigInt(s); } catch (e) { return String(s); }
+    const base = 10n ** BigInt(DEC);
+    const whole = v / base, frac = v % base;
+    const places = whole >= 1000n ? 0 : whole >= 1n ? 2 : 6;
+    const f = DEC && places ? frac.toString().padStart(DEC, "0").slice(0, places).replace(/0+$/, "") : "";
+    const w = whole.toLocaleString("en-US");
+    if (whole === 0n && !f && v > 0n) return "<0." + "0".repeat(Math.max(0, places - 1)) + "1";
+    return f ? w + "." + f : w;
+  }
+  const amount = (s) => units(s) + (SYM ? " " + SYM : "");
+  const pct = (bps) => (bps == null ? "—" : (bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%");
+  const sum = (list) => list.reduce((a, e) => a + BigInt(e.total), 0n).toString();
+  function lg10(s) { // log10 of a decimal string of any size
+    if (!s || s === "0") return 0;
+    const take = Math.min(15, s.length);
+    return s.length - take + Math.log10(Number(s.slice(0, take)));
+  }
+
+  // ---------- the graph ----------
+  const addrOf = (id) => id.slice(id.indexOf(":") + 1);
+  const chainOf = (id) => id.slice(0, id.indexOf(":"));
+  const nodes = V.nodes.map((n, i) => ({ ...n, i, x: 0, y: 0, vx: 0, vy: 0, ins: [], outs: [], tw: 0 }));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [];
+  for (const e of V.edges) {
+    const s = byId.get(e.from), t = byId.get(e.to);
+    if (!s || !t) continue;
+    const ed = { ...e, s, t, lg: lg10(e.total) };
+    edges.push(ed);
+    s.outs.push(ed);
+    t.ins.push(ed);
+  }
+  const tokenNode = nodes.find((n) => n.kind === "token") || null;
+  const isNull = (n) => /^0x0{40}$/.test(addrOf(n.id)) || /^0x0{36}dead$/i.test(addrOf(n.id));
+  const isExchange = (n) => n.tags.includes("exchange");
+  const isScam = (n) => n.tags.includes("scam");
+  const named = (n) => n.label && n.label.indexOf("…") < 0;
+  let maxShare = 1;
+  for (const n of nodes) if (n.share > maxShare) maxShare = n.share;
+  let lgMin = Infinity, lgMax = -Infinity;
+  for (const e of edges) { if (e.lg < lgMin) lgMin = e.lg; if (e.lg > lgMax) lgMax = e.lg; }
+  // Area follows share of supply; accounts seen only in transfers are small dots.
+  function radius(n) {
+    if (n.kind === "token") return 11;
+    if (n.share == null) return 2.6;
+    return 3.2 + Math.sqrt(n.share) * 0.33;
+  }
+  for (const n of nodes) n.r = radius(n);
+  const edgeWidth = (e) => 0.6 + 2.6 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5);
+  function neighbours(n) {
+    const out = new Set();
+    for (const e of n.outs) if (e.t !== n) out.add(e.t);
+    for (const e of n.ins) if (e.s !== n) out.add(e.s);
+    return [...out];
+  }
+  // What the labels on the overview are chosen by, highest first; the rest show on hover or pick.
+  function labelPriority(n) {
+    if (n.kind === "token") return 1e9;
+    return (n.share || 0) * 10 + (named(n) ? 400 : 0) + (n.ins.length + n.outs.length);
+  }
+
+  // ---------- layout: a force layout that settles once, then stays put ----------
+  // Velocity Verlet with Barnes–Hut repulsion, link springs and a pull to the middle, after d3-force
+  // (ISC). Each node starts where its id hashes to, so a node keeps roughly its place across versions.
+  function fnv(str) { let h = 2166136261 >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+  function* layoutSteps() {
+    const N = nodes.length;
+    if (!N) return;
+    let seed = fnv(DATA.hash || "mycylic") || 1;
+    const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 4294967296; };
+    const R0 = 40 + Math.sqrt(N) * 16;
+    for (const n of nodes) {
+      const h = fnv(n.id), a = ((h & 0xffff) / 65536) * Math.PI * 2, d = R0 * Math.sqrt(((h >>> 16) & 0xffff) / 65536);
+      n.x = Math.cos(a) * d; n.y = Math.sin(a) * d; n.vx = n.vy = 0;
+    }
+    if (tokenNode) { tokenNode.x = 0; tokenNode.y = 0; }
+    const links = edges.filter((e) => e.s !== e.t);
+    const deg = new Map();
+    for (const e of links) { deg.set(e.s, (deg.get(e.s) || 0) + 1); deg.set(e.t, (deg.get(e.t) || 0) + 1); }
+    for (const e of links) {
+      const a = deg.get(e.s), b = deg.get(e.t);
+      e.bias = a / (a + b); e.k = 1 / Math.min(a, b); e.len = 26 + e.s.r + e.t.r;
+    }
+    // Holders lean toward the token, the largest closest. A layout force only: never drawn.
+    const spokes = tokenNode ? nodes.filter((n) => n !== tokenNode && n.share != null).map((n) => ({ n, len: 50 + 220 * (1 - Math.sqrt(n.share / maxShare)) })) : [];
+    for (const n of nodes) n.q = -30 - n.r * 4;
+    const iters = N > 2500 ? 160 : N > 900 ? 220 : 300;
+    const decay = 1 - Math.pow(0.001, 1 / iters);
+    let alpha = 1;
+    for (let it = 0; it < iters; it++) {
+      if (it % 10 === 9) yield it / iters;
+      alpha -= alpha * decay;
+      for (const e of links) {
+        let dx = e.t.x + e.t.vx - e.s.x - e.s.vx, dy = e.t.y + e.t.vy - e.s.y - e.s.vy;
+        let l = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        l = ((l - e.len) / l) * alpha * e.k;
+        dx *= l; dy *= l;
+        e.t.vx -= dx * e.bias; e.t.vy -= dy * e.bias;
+        e.s.vx += dx * (1 - e.bias); e.s.vy += dy * (1 - e.bias);
+      }
+      for (const sp of spokes) {
+        const dx = sp.n.x - tokenNode.x, dy = sp.n.y - tokenNode.y, l = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        const f = ((l - sp.len) / l) * alpha * 0.06;
+        sp.n.vx -= dx * f; sp.n.vy -= dy * f;
+      }
+      manyBody(alpha, rnd);
+      for (const n of nodes) { n.vx -= n.x * 0.02 * alpha; n.vy -= n.y * 0.02 * alpha; }
+      collide(rnd);
+      for (const n of nodes) {
+        if (n === tokenNode) { n.vx = n.vy = 0; continue; }
+        n.vx *= 0.6; n.vy *= 0.6;
+        n.x += n.vx; n.y += n.vy;
+      }
+    }
+  }
+  function manyBody(alpha, rnd) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { if (n.x < x0) x0 = n.x; if (n.y < y0) y0 = n.y; if (n.x > x1) x1 = n.x; if (n.y > y1) y1 = n.y; }
+    const root = { x: x0, y: y0, s: Math.max(x1 - x0, y1 - y0) + 1, kids: null, leaf: null, w: 0, cx: 0, cy: 0 };
+    for (const n of nodes) insert(root, n, 0);
+    weigh(root);
+    for (const n of nodes) push(root, n, alpha, rnd);
+  }
+  function insert(q, n, depth) {
+    if (!q.kids && !q.leaf) { q.leaf = n; n.next = null; return; }
+    if (!q.kids) {
+      if (depth > 40) { n.next = q.leaf; q.leaf = n; return; } // the same point: keep a chain
+      const old = q.leaf;
+      q.leaf = null;
+      q.kids = [null, null, null, null];
+      for (let m = old; m;) { const nx = m.next; into(q, m, depth); m = nx; }
+    }
+    into(q, n, depth);
+  }
+  function into(q, n, depth) {
+    const h = q.s / 2, i = (n.x >= q.x + h ? 1 : 0) + (n.y >= q.y + h ? 2 : 0);
+    if (!q.kids[i]) q.kids[i] = { x: q.x + (i & 1 ? h : 0), y: q.y + (i & 2 ? h : 0), s: h, kids: null, leaf: null, w: 0, cx: 0, cy: 0 };
+    insert(q.kids[i], n, depth + 1);
+  }
+  function weigh(q) {
+    let w = 0, cx = 0, cy = 0;
+    if (q.leaf) for (let m = q.leaf; m; m = m.next) { w += m.q; cx += m.q * m.x; cy += m.q * m.y; }
+    else for (const k of q.kids) if (k) { weigh(k); w += k.w; cx += k.w * k.cx; cy += k.w * k.cy; }
+    q.w = w; q.cx = w ? cx / w : 0; q.cy = w ? cy / w : 0;
+  }
+  function push(q, n, alpha, rnd) {
+    if (!q.w) return;
+    let dx = q.cx - n.x, dy = q.cy - n.y, l = dx * dx + dy * dy;
+    if (!q.leaf && (q.s * q.s) / 0.81 < l) { // far enough to count as one body
+      if (l < 1) l = 1;
+      const f = (q.w * alpha) / l;
+      n.vx += dx * f; n.vy += dy * f;
+      return;
+    }
+    if (q.leaf) {
+      for (let m = q.leaf; m; m = m.next) {
+        if (m === n) continue;
+        let ddx = m.x - n.x, ddy = m.y - n.y;
+        if (!ddx && !ddy) { ddx = (rnd() - 0.5) * 1e-3; ddy = (rnd() - 0.5) * 1e-3; }
+        let ll = ddx * ddx + ddy * ddy;
+        if (ll < 1) ll = Math.sqrt(ll) || 1;
+        const f = (m.q * alpha) / ll;
+        n.vx += ddx * f; n.vy += ddy * f;
+      }
+      return;
+    }
+    for (const k of q.kids) if (k) push(k, n, alpha, rnd);
+  }
+  function collide(rnd) { // keep dots from sitting on each other
+    const cell = 48, grid = new Map();
+    for (const n of nodes) { const key = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell); let b = grid.get(key); if (!b) grid.set(key, (b = [])); b.push(n); }
+    for (const n of nodes) {
+      const cx = Math.floor(n.x / cell), cy = Math.floor(n.y / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const b = grid.get(cx + dx + "," + (cy + dy));
+        if (!b) continue;
+        for (const o of b) {
+          if (o.i <= n.i) continue;
+          let x = n.x + n.vx - o.x - o.vx, y = n.y + n.vy - o.y - o.vy;
+          const r = n.r + o.r + 3;
+          let l = x * x + y * y;
+          if (l >= r * r) continue;
+          if (!l) { x = rnd() - 0.5; y = rnd() - 0.5; l = x * x + y * y; }
+          l = Math.sqrt(l);
+          const f = ((r - l) / l) * 0.5;
+          x *= f; y *= f;
+          const wn = o.r * o.r / (n.r * n.r + o.r * o.r);
+          n.vx += x * wn; n.vy += y * wn; o.vx -= x * (1 - wn); o.vy -= y * (1 - wn);
+        }
+      }
+    }
+  }
+
+  // ---------- motion: the camera, after markets-tree ----------
+  // The smooth zoom-and-pan path of van Wijk and Nuij (InfoVis 2003), rho = sqrt(2), in the form of
+  // d3-interpolate's interpolateZoom (ISC). A view is [cx, cy, w]: the middle point and the width shown.
+  function zoomPath(a, b) {
+    const rho = Math.SQRT2, rho2 = 2, rho4 = 4;
+    const [ux0, uy0, w0] = a, [ux1, uy1, w1] = b;
+    const dx = ux1 - ux0, dy = uy1 - uy0, d2 = dx * dx + dy * dy;
+    if (d2 < 1e-9) {
+      const S = Math.log(w1 / w0) / rho;
+      const f = (t) => [ux0 + t * dx, uy0 + t * dy, w0 * Math.exp(rho * t * S)];
+      f.S = Math.abs(S);
+      return f;
+    }
+    const d1 = Math.sqrt(d2);
+    const b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1);
+    const b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
+    const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0), r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+    const S = (r1 - r0) / rho;
+    const f = (t) => {
+      const s = t * S, c0 = Math.cosh(r0);
+      const u = (w0 / (rho2 * d1)) * (c0 * Math.tanh(rho * s + r0) - Math.sinh(r0));
+      return [ux0 + u * dx, uy0 + u * dy, (w0 * c0) / Math.cosh(rho * s + r0)];
+    };
+    f.S = Math.abs(S);
+    return f;
+  }
+  const canvas = $("#map");
+  const ctx = canvas.getContext("2d");
+  let tf = { x: 0, y: 0, k: 1 };
+  const K_MIN = 0.02, K_MAX = 12;
+  function camera() {
+    let raf = 0;
+    const cam = {
+      touched: 0,
+      get: () => tf,
+      put: (t) => { tf = t; redraw(); saveSoon(); },
+      size: () => [canvas.clientWidth || 1, canvas.clientHeight || 1],
+      view(t) { const [W, H] = cam.size(); t = t || tf; return [(W / 2 - t.x) / t.k, (H / 2 - t.y) / t.k, W / t.k]; },
+      tfOf(v) { const [W, H] = cam.size(); const k = W / v[2]; return { k, x: W / 2 - v[0] * k, y: H / 2 - v[1] * k }; },
+      stop() { if (raf) cancelAnimationFrame(raf); raf = 0; },
+      run(ms, frame, done) {
+        cam.stop();
+        const t0 = now();
+        const step = () => {
+          const u = Math.min(1, (now() - t0) / ms);
+          frame(u);
+          if (u < 1) raf = requestAnimationFrame(step); else { raf = 0; if (done) done(); }
+        };
+        raf = requestAnimationFrame(step);
+      },
+      go(target, o) {
+        o = o || {};
+        target = { ...target, k: clamp(target.k, K_MIN, K_MAX) };
+        if (calm.matches || o.instant) { cam.stop(); cam.put(target); return; }
+        const path = zoomPath(cam.view(), cam.view(target));
+        const ms = clamp(path.S * 1000 * 0.6, 260, 700);
+        cam.run(ms, (u) => cam.put(u >= 1 ? target : cam.tfOf(path(easeInOut(u)))));
+      },
+      zoomAt(cx, cy, k, animate) {
+        const from = tf;
+        k = clamp(k, K_MIN, K_MAX);
+        const at = (kk) => ({ k: kk, x: cx - ((cx - from.x) / from.k) * kk, y: cy - ((cy - from.y) / from.k) * kk });
+        if (!animate || calm.matches) { cam.stop(); cam.put(at(k)); return; }
+        cam.run(220, (u) => cam.put(at(from.k * Math.pow(k / from.k, easeInOut(u)))));
+      },
+      panBy(dx, dy) { cam.stop(); cam.put({ k: tf.k, x: tf.x + dx, y: tf.y + dy }); },
+      glide(vx, vy) {
+        if (calm.matches || Math.hypot(vx, vy) < 0.3) return;
+        let last = now();
+        cam.stop();
+        const step = () => {
+          const t = now(), dt = Math.min(40, t - last);
+          last = t;
+          cam.put({ k: tf.k, x: tf.x + vx * dt, y: tf.y + vy * dt });
+          const f = Math.pow(0.9, dt / 16.7);
+          vx *= f; vy *= f;
+          raf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+        };
+        raf = requestAnimationFrame(step);
+      },
+    };
+    return cam;
+  }
+  const cam = camera();
+
+  // Pointer, wheel, pinch and gesture handling, as in markets-tree's navigate().
+  function navigate(el, o) {
+    const pointers = new Map();
+    let press = null, pinch = null, gesture = null, lastTap = null;
+    const rel = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const touchedNow = () => { cam.touched = now(); };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      cam.stop();
+      el.focus({ preventScroll: true });
+      const p = rel(e);
+      pointers.set(e.pointerId, p);
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* the pointer has gone */ }
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, k: tf.k, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+        if (press && press.dragging) o.drag.end(press.n, press.moved);
+        press = null;
+        return;
+      }
+      const n = o.pick(p);
+      press = { n, p, tf: { ...tf }, moved: false, samples: [[now(), p.x, p.y]], dragging: !!(n && o.drag && o.drag.start(n, p)) };
+    });
+    el.addEventListener("pointermove", (e) => {
+      const p = rel(e);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        cam.panBy(mid.x - pinch.mid.x, mid.y - pinch.mid.y);
+        pinch.mid = mid;
+        cam.zoomAt(mid.x, mid.y, pinch.k * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+        touchedNow();
+        return;
+      }
+      if (press) {
+        const dx = p.x - press.p.x, dy = p.y - press.p.y;
+        if (!press.moved && Math.abs(dx) + Math.abs(dy) < (e.pointerType === "mouse" ? 4 : 9)) return;
+        if (!press.moved) { press.moved = true; el.classList.add("dragging"); o.leave(); }
+        press.samples.push([now(), p.x, p.y]);
+        while (press.samples.length > 2 && now() - press.samples[0][0] > 90) press.samples.shift();
+        if (press.dragging) o.drag.move(press.n, dx, dy);
+        else { cam.stop(); cam.put({ k: press.tf.k, x: press.tf.x + dx, y: press.tf.y + dy }); touchedNow(); }
+        return;
+      }
+      o.hover(o.pick(p), p);
+    });
+    const up = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (pinch) { if (pointers.size < 2) pinch = null; return; }
+      if (!press) return;
+      const pr = press;
+      press = null;
+      el.classList.remove("dragging");
+      if (e.type === "pointercancel") { if (pr.dragging) o.drag.end(pr.n, pr.moved); return; }
+      const p = rel(e);
+      if (pr.dragging) o.drag.end(pr.n, pr.moved);
+      if (pr.moved) {
+        if (!pr.dragging) {
+          const s = pr.samples, a = s[0], b = s[s.length - 1], dt = b[0] - a[0];
+          if (dt > 0 && now() - b[0] < 60) cam.glide((b[1] - a[1]) / dt, (b[2] - a[2]) / dt);
+        }
+        return;
+      }
+      const t = now(), twice = lastTap && lastTap.n === pr.n && t - lastTap.t < 360 && Math.hypot(p.x - lastTap.p.x, p.y - lastTap.p.y) < 12;
+      lastTap = twice ? null : { n: pr.n, t, p };
+      if (twice) o.doubleTap(pr.n, p); else o.tap(pr.n, e, p);
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("pointerleave", () => { if (!press) o.leave(); });
+    el.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (gesture) return;
+      const p = rel(e);
+      let dx = e.deltaX, dy = e.deltaY;
+      if (e.deltaMode === 1) { dx *= 16; dy *= 16; } else if (e.deltaMode === 2) { dx *= el.clientWidth; dy *= el.clientHeight; }
+      if (e.ctrlKey || e.metaKey) {
+        const f = e.ctrlKey ? Math.exp(-dy / 100) : Math.pow(2, -dy * 0.004);
+        cam.zoomAt(p.x, p.y, tf.k * clamp(f, 0.5, 2));
+      } else {
+        if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+        cam.panBy(-dx, -dy);
+      }
+      o.leave();
+      touchedNow();
+    }, { passive: false });
+    el.addEventListener("gesturestart", (e) => { e.preventDefault(); cam.stop(); gesture = { k: tf.k }; });
+    el.addEventListener("gesturechange", (e) => {
+      e.preventDefault();
+      if (!gesture) return;
+      const p = rel(e);
+      cam.zoomAt(p.x, p.y, gesture.k * e.scale);
+      touchedNow();
+    });
+    el.addEventListener("gestureend", (e) => { e.preventDefault(); gesture = null; });
+  }
+
+  // The node under a screen point, by distance, so a small dot is as easy to hit at any zoom.
+  function pickAt(px, py, reach) {
+    const gx = (px - tf.x) / tf.k, gy = (py - tf.y) / tf.k;
+    let best = null, bestD = Infinity;
+    for (const n of nodes) {
+      const d = Math.max(0, (Math.hypot(gx - n.x, gy - n.y) - n.r) * tf.k);
+      if (d < bestD || (d === bestD && best && n.r > best.r)) { bestD = d; best = n; }
+    }
+    return bestD <= (reach || 14) ? best : null;
+  }
+  // The connected node lying most nearly in a direction, for walking with the arrow keys.
+  function stepToward(from, cands, dx, dy) {
+    let best = null, bestS = Infinity;
+    for (const c of cands) {
+      if (c === from) continue;
+      const vx = c.x - from.x, vy = c.y - from.y, d = Math.hypot(vx, vy) || 1e-6, cos = (vx * dx + vy * dy) / d;
+      if (cos < 0.3) continue;
+      const s = d * (2.2 - cos * 1.2);
+      if (s < bestS) { bestS = s; best = c; }
+    }
+    return best;
+  }
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+  // ---------- drawing ----------
+  let C = {};
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (name) => cs.getPropertyValue(name).trim();
+    C = { edge: v("--edge"), halo: v("--halo"), ink: v("--ink"), muted: v("--muted"), node: v("--node"), contract: v("--contract"), exchange: v("--exchange"),
+      token: v("--token"), null: v("--null"), scam: v("--scam"), pick: v("--pick"), near: v("--near"), hover: v("--hover"), bg: v("--bg") };
+  }
+  const state = { pick: null, hover: null, listHover: null };
+  let drawQueued = 0;
+  function redraw() { if (!drawQueued) drawQueued = requestAnimationFrame(draw); }
+  function fillOf(n) {
+    if (n.kind === "token") return C.token;
+    if (isNull(n)) return C.null;
+    if (isExchange(n)) return C.exchange;
+    if (n.kind === "contract") return C.contract;
+    return C.node;
+  }
+  function lit() {
+    const m = new Map();
+    const p = state.pick, h = state.listHover || state.hover;
+    if (p) { m.set(p, "pick"); for (const q of neighbours(p)) m.set(q, "near"); }
+    if (h && !m.has(h)) m.set(h, "hover");
+    if (h && h !== p && !p) for (const q of neighbours(h)) if (!m.has(q)) m.set(q, "hoverNear");
+    return m;
+  }
+  function draw() {
+    drawQueued = 0;
+    const W = canvas.clientWidth, H = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    if (!laidOut) return;
+    const k = tf.k, X = (x) => x * k + tf.x, Y = (y) => y * k + tf.y;
+    const L = lit(), focus = !!(state.pick || state.listHover || state.hover);
+    const pad = 40;
+    const onScreen = (x, y) => x > -pad && y > -pad && x < W + pad && y < H + pad;
+    // edges: quiet ones first, the lit ones on top
+    const hot = [];
+    ctx.lineCap = "round";
+    for (const e of edges) {
+      if (e.s === e.t) continue;
+      const tie = tieOf(e);
+      if (tie) { hot.push([e, tie]); continue; }
+      const x1 = X(e.s.x), y1 = Y(e.s.y), x2 = X(e.t.x), y2 = Y(e.t.y);
+      if (!onScreen(x1, y1) && !onScreen(x2, y2) && !crosses(x1, y1, x2, y2, W, H)) continue;
+      const a = (focus ? 0.07 : 0.16) + 0.22 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5) * (focus ? 0.3 : 1);
+      edgePath(e, x1, y1, x2, y2, `rgba(${C.edge}, ${a.toFixed(3)})`, edgeWidth(e), false);
+    }
+    for (const [e, tie] of hot) {
+      const color = tie === "pick" ? C.pick : C.hover;
+      edgePath(e, X(e.s.x), Y(e.s.y), X(e.t.x), Y(e.t.y), color, edgeWidth(e) + 0.6, true);
+    }
+    // nodes
+    const order = nodes.slice().sort((a, b) => (L.has(a) ? 1 : 0) - (L.has(b) ? 1 : 0) || a.r - b.r);
+    for (const n of order) {
+      const x = X(n.x), y = Y(n.y), r = Math.max(1.6, n.r * k);
+      if (!onScreen(x, y)) continue;
+      const how = L.get(n);
+      ctx.globalAlpha = focus && !how ? 0.35 : isScam(n) ? 0.55 : 1;
+      ctx.fillStyle = fillOf(n);
+      ctx.beginPath();
+      if (n.kind === "contract") roundRect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8, Math.min(3, r * 0.4));
+      else ctx.arc(x, y, r, 0, Math.PI * 2);
+      if (isNull(n)) { ctx.lineWidth = 1.5; ctx.setLineDash([2, 2]); ctx.strokeStyle = C.null; ctx.stroke(); ctx.setLineDash([]); }
+      else ctx.fill();
+      if (n.kind === "token" && r > 5) { ctx.lineWidth = 2; ctx.strokeStyle = C.bg; ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2); ctx.stroke(); }
+      if (isScam(n)) { ctx.lineWidth = 1.2; ctx.strokeStyle = C.scam; ctx.beginPath(); ctx.arc(x, y, r + 1.5, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      if (how) {
+        ctx.lineWidth = how === "pick" ? 2.5 : 1.6;
+        ctx.strokeStyle = how === "pick" ? C.pick : how === "near" ? C.near : C.hover;
+        ctx.beginPath();
+        ctx.arc(x, y, r + (how === "pick" ? 4 : 2.5), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    drawLabels(L, X, Y, W, H, k);
+  }
+  function tieOf(e) {
+    const p = state.pick, h = state.listHover || state.hover;
+    if (p && (e.s === p || e.t === p)) return "pick";
+    if (h && (e.s === h || e.t === h)) return "hover";
+    return null;
+  }
+  function crosses(x1, y1, x2, y2, W, H) { // a long edge passing over the view with both ends off it
+    return Math.max(x1, x2) > 0 && Math.min(x1, x2) < W && Math.max(y1, y2) > 0 && Math.min(y1, y2) < H;
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  // A transfer bends to its right, so A→B and B→A part; an arrow at its middle says which way it went.
+  function edgePath(e, x1, y1, x2, y2, color, width, arrow) {
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 0.5) return;
+    const bend = 0.14;
+    const cx = (x1 + x2) / 2 - dy * bend, cy = (y1 + y2) / 2 + dx * bend;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+    if ((arrow || tf.k > 1.4) && len > 36) {
+      const t = 0.55, mt = 1 - t;
+      const px = mt * mt * x1 + 2 * mt * t * cx + t * t * x2, py = mt * mt * y1 + 2 * mt * t * cy + t * t * y2;
+      const tx = 2 * mt * (cx - x1) + 2 * t * (x2 - cx), ty = 2 * mt * (cy - y1) + 2 * t * (y2 - cy);
+      const tl = Math.hypot(tx, ty) || 1, ux = tx / tl, uy = ty / tl, s = 3.5 + width;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(px + ux * s, py + uy * s);
+      ctx.lineTo(px - ux * s - uy * s * 0.7, py - uy * s + ux * s * 0.7);
+      ctx.lineTo(px - ux * s + uy * s * 0.7, py - uy * s - ux * s * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  // Labels stay one size at every zoom; on the overview, the most important win the room they need.
+  const byPriority = nodes.slice().sort((a, b) => labelPriority(b) - labelPriority(a));
+  function drawLabels(L, X, Y, W, H, k) {
+    ctx.font = "11.5px " + getComputedStyle(document.body).fontFamily;
+    ctx.textBaseline = "middle";
+    const placed = [];
+    const free = (x, y, w, h) => { for (const b of placed) if (x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1]) return false; return true; };
+    const show = (n, force) => {
+      const x = X(n.x), y = Y(n.y), r = Math.max(1.6, n.r * k);
+      if (x < -200 || y < -20 || x > W + 20 || y > H + 20) return false;
+      if (!n.tw) n.tw = ctx.measureText(n.label).width;
+      const lx = x + r + 5, ly = y - 8, w = n.tw + 2, h = 16;
+      if (!force && !free(lx, ly, w, h)) return false;
+      placed.push([lx, ly, lx + w, ly + h]);
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = C.halo;
+      ctx.strokeText(n.label, lx, y);
+      ctx.fillStyle = L.get(n) === "pick" ? C.pick : C.ink;
+      ctx.fillText(n.label, lx, y);
+      return true;
+    };
+    const first = [];
+    if (state.pick) first.push(state.pick);
+    const h = state.listHover || state.hover;
+    if (h) first.push(h);
+    for (const n of first) show(n, true);
+    if (state.pick) { const near = neighbours(state.pick).sort((a, b) => labelPriority(b) - labelPriority(a)).slice(0, 40); for (const n of near) show(n, false); }
+    let count = 0;
+    for (const n of byPriority) {
+      if (count > 220) break;
+      if (L.has(n) || (!named(n) && n.share == null)) continue;
+      if (show(n, false)) count++;
+    }
+    labelsShown = placed.length;
+  }
+  let labelsShown = 0;
+
+  // ---------- picking, hovering, details ----------
+  const details = $("#details"), tip = $("#tip");
+  function select(n, o) {
+    o = o || {};
+    if (n === state.pick && !o.restoring) return;
+    state.pick = n;
+    renderDetails();
+    canvas.setAttribute("aria-label", n ? `Picked ${n.label}. Arrow keys step to connected accounts.` : "Holders and transfers. Arrow keys step between connected accounts.");
+    redraw();
+    if (!o.restoring) remember();
+    if (n && o.frame) frame(n);
+  }
+  function frame(n) {
+    const pts = [n, ...neighbours(n)];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p.x - p.r); y0 = Math.min(y0, p.y - p.r); x1 = Math.max(x1, p.x + p.r); y1 = Math.max(y1, p.y + p.r); }
+    const [W, H] = cam.size();
+    const k = clamp(Math.min((W * 0.7) / Math.max(40, x1 - x0), (H * 0.7) / Math.max(40, y1 - y0)), 0.4, 4);
+    cam.go({ k, x: W / 2 - n.x * k, y: H / 2 - n.y * k });
+  }
+  function fit(o) {
+    if (!nodes.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+    const [W, H] = cam.size();
+    const k = clamp(Math.min((W - 80) / Math.max(1, x1 - x0), (H - 110) / Math.max(1, y1 - y0)), K_MIN, 2);
+    const t = { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k + 10 };
+    if (o && o.instant) { cam.stop(); tf = t; redraw(); } else cam.go(t);
+  }
+  function hoverNode(n, p) {
+    if (n !== state.hover) { state.hover = n; redraw(); }
+    if (n && p) {
+      tip.innerHTML = esc(n.label) + (n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
+      tip.style.left = p.x + "px";
+      tip.style.top = p.y + "px";
+      tip.hidden = false;
+    } else tip.hidden = true;
+  }
+  function kindChips(n) {
+    const c = [];
+    c.push(n.kind === "token" ? `<span class="chip k-token">Token</span>` : n.kind === "contract" ? `<span class="chip k-contract">Contract</span>` : `<span class="chip">Address</span>`);
+    if (isExchange(n)) c.push(`<span class="chip k-exchange">Exchange</span>`);
+    if (isScam(n)) c.push(`<span class="chip k-scam">Flagged as scam</span>`);
+    if (isNull(n)) c.push(`<span class="chip">Mint and burn</span>`);
+    for (const t of n.tags) if (t !== "exchange" && t !== "scam") c.push(`<span class="chip">${esc(t)}</span>`);
+    return `<div class="chips">${c.join("")}</div>`;
+  }
+  const explorer = (id) => { const base = (DATA.explorers || {})[chainOf(id)]; return base ? `${base}/address/${addrOf(id)}` : null; };
+  function row(n, dir, amt, title) {
+    return `<li><button type="button" data-id="${esc(n.id)}" title="${esc(title || n.label)}"><span class="dir">${dir}</span><span class="who">${esc(n.label)}</span><span class="amt">${esc(amt)}</span></button></li>`;
+  }
+  function renderDetails() {
+    const n = state.pick;
+    if (!n) { details.innerHTML = overviewHtml(); return; }
+    const sent = n.outs.filter((e) => e.t !== n), got = n.ins.filter((e) => e.s !== n);
+    const ties = new Map();
+    for (const e of sent) { const t = ties.get(e.t) || { out: 0n, inn: 0n, c: 0 }; t.out += BigInt(e.total); t.c += e.count; ties.set(e.t, t); }
+    for (const e of got) { const t = ties.get(e.s) || { out: 0n, inn: 0n, c: 0 }; t.inn += BigInt(e.total); t.c += e.count; ties.set(e.s, t); }
+    const list = [...ties].sort((a, b) => { const x = a[1].out + a[1].inn, y = b[1].out + b[1].inn; return x < y ? 1 : x > y ? -1 : 0; });
+    const link = explorer(n.id);
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr">${esc(addrOf(n.id))}</div>`;
+    if (link) h += `<p><a href="${esc(link)}" target="_blank" rel="noopener">View on the explorer ↗</a></p>`;
+    h += `<dl class="facts">`;
+    if (n.balance != null) h += `<dt>Balance</dt><dd>${esc(amount(n.balance))}</dd><dt>Share</dt><dd>${pct(n.share)}</dd>`;
+    else if (n.kind !== "token") h += `<dt>Balance</dt><dd class="muted">not fetched</dd>`;
+    const moves = (list) => { const c = list.reduce((a, e) => a + e.count, 0); return `${esc(amount(sum(list)))} <span class="muted">in ${int(c)} transfer${c === 1 ? "" : "s"}</span>`; };
+    if (sent.length || got.length) h += `<dt>Sent</dt><dd>${sent.length ? moves(sent) : "nothing"}</dd><dt>Received</dt><dd>${got.length ? moves(got) : "nothing"}</dd>`;
+    else h += `<dt>Transfers</dt><dd class="muted">none among the ${int((S.transfers || {}).count || 0)} fetched</dd>`;
+    const times = [...sent, ...got];
+    if (times.length) {
+      const first = times.reduce((a, e) => (e.first < a ? e.first : a), times[0].first), last = times.reduce((a, e) => (e.last > a ? e.last : a), times[0].last);
+      h += `<dt>Seen</dt><dd>${esc(first.replace("T", " ").replace("Z", ""))}${first !== last ? " to " + esc(last.slice(11, 19)) : ""} UTC</dd>`;
+    }
+    h += `</dl>`;
+    if (list.length) {
+      h += `<h3>Moved with ${int(list.length)} account${list.length === 1 ? "" : "s"}</h3><ul class="rows">`;
+      for (const [m, t] of list.slice(0, 80)) {
+        const dir = t.out && t.inn ? "⇄" : t.out ? "→" : "←";
+        const amt = t.out && t.inn ? `${units((t.out).toString())} / ${units((t.inn).toString())}` : units((t.out || t.inn).toString());
+        h += row(m, dir, amt, `${m.label}: ${t.c} transfer${t.c === 1 ? "" : "s"}${t.out ? ", sent " + amount(t.out.toString()) : ""}${t.inn ? ", received " + amount(t.inn.toString()) : ""}`);
+      }
+      h += `</ul>`;
+      if (list.length > 80) h += `<p class="muted">and ${int(list.length - 80)} more</p>`;
+    }
+    details.innerHTML = h;
+  }
+  function overviewHtml() {
+    const tx = S.transfers || {}, ho = S.holders || {};
+    let h = `<h2>${esc(T.name || T.symbol || "Graph")}${T.symbol && T.name ? ` <span class="muted">(${esc(T.symbol)})</span>` : ""}</h2>`;
+    h += `<div class="chips"><span class="chip">${esc(S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "")}</span><span class="chip">ERC-20</span></div>`;
+    if (T.address) h += `<div class="addr">${esc(addrOf(T.address))}</div>`;
+    h += `<dl class="facts">`;
+    if (T.supply != null) h += `<dt>Supply</dt><dd>${esc(amount(T.supply))}</dd>`;
+    h += `<dt>Holders shown</dt><dd>${int(ho.count || 0)}${ho.total ? ` of ${int(ho.total)}` : ""}</dd>`;
+    h += `<dt>Transfers</dt><dd>${int(tx.count || 0)}${tx.zero ? ` <span class="muted">(${int(tx.zero)} of zero left out)</span>` : ""}</dd>`;
+    if (tx.first_block != null) h += `<dt>Blocks</dt><dd>${int(tx.first_block)} to ${int(tx.last_block)}</dd>`;
+    h += `</dl>`;
+    if (ho.basis === "seen") h += `<p class="muted">On Base the holders are the largest balances among the accounts in these transfers, not the token's own top holders: Base's explorer API refuses plain clients, so this graph was read from the chain itself.</p>`;
+    const top = nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share).slice(0, 15);
+    if (top.length) {
+      h += `<h3>Largest holders</h3><ul class="rows">`;
+      top.forEach((n, i) => { h += row(n, String(i + 1), pct(n.share)); });
+      h += `</ul>`;
+    }
+    h += `<h3>This version</h3><dl class="facts"><dt>Hash</dt><dd class="mono" title="${esc(DATA.hash)}">${esc(shortHash(DATA.hash))}</dd>`;
+    h += `<dt>Made</dt><dd>${esc((V.created || "").replace("T", " ").replace("Z", " UTC"))}</dd>`;
+    h += `<dt>Parent</dt><dd class="mono" title="${esc(V.parent || "")}">${V.parent ? esc(shortHash(V.parent)) : "none"}</dd>`;
+    h += `<dt>Nodes, edges</dt><dd>${int(nodes.length)}, ${int(edges.length)}</dd></dl>`;
+    const anchors = DATA.anchors || [];
+    h += `<h3>On-chain</h3>`;
+    if (!anchors.length) h += `<p class="muted">Not yet. <span class="mono">mycylic publish${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts it on Base Sepolia, the test network.</p>`;
+    else {
+      h += `<ul class="rows">`;
+      for (const a of anchors) h += `<li><a class="mono" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.network)} · ${esc(a.mode)} · ${esc(shortHash(a.head))} ↗</a></li>`;
+      h += `</ul>`;
+    }
+    const hist = DATA.history || [];
+    if (hist.length > 1) {
+      h += `<h3>Versions</h3><ul class="rows">`;
+      for (const v of hist) {
+        const label = `${shortHash(v.hash)} · ${(v.created || "").slice(0, 16).replace("T", " ")} · ${int(v.nodes)} nodes`;
+        h += v.hash === DATA.hash ? `<li class="muted">${esc(label)} (this)</li>` : DATA.served ? `<li><a href="/v/${esc(v.hash)}">${esc(label)}</a></li>` : `<li class="muted">${esc(label)}</li>`;
+      }
+      h += `</ul>`;
+    }
+    return h;
+  }
+  details.addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b && byId.has(b.dataset.id)) select(byId.get(b.dataset.id), { frame: true }); });
+  details.addEventListener("pointerover", (e) => { const b = e.target.closest("[data-id]"); const n = b ? byId.get(b.dataset.id) : null; if (n !== state.listHover) { state.listHover = n || null; redraw(); } });
+  details.addEventListener("pointerleave", () => { if (state.listHover) { state.listHover = null; redraw(); } });
+
+  // ---------- the trail: back and forward through what you looked at ----------
+  const trail = { list: [], at: -1 };
+  const trailEl = $("#trail");
+  let booted = false, rememberQueued = false;
+  const entryNow = () => ({ id: state.pick ? state.pick.id : null });
+  const sameEntry = (a, b) => !!a && !!b && (a.id || null) === (b.id || null);
+  const hashOf = (en) => (en.id ? "#n=" + encodeURIComponent(en.id) : location.pathname + location.search);
+  function parseHash() {
+    const m = /^#n=(.+)$/.exec(location.hash);
+    if (!m) return null;
+    const id = decodeURIComponent(m[1]);
+    return byId.has(id) ? { id } : null;
+  }
+  function remember() {
+    if (!booted || rememberQueued) return;
+    rememberQueued = true;
+    queueMicrotask(() => {
+      rememberQueued = false;
+      const en = entryNow();
+      if (sameEntry(en, trail.list[trail.at])) return;
+      trail.list.splice(trail.at + 1);
+      trail.list.push(en);
+      if (trail.list.length > 60) trail.list.shift();
+      trail.at = trail.list.length - 1;
+      try { history.pushState({ trail: trail.at }, "", hashOf(en)); } catch (e) { /* the trail still works in the page */ }
+      drawTrail();
+      saveSoon();
+    });
+  }
+  function restoreEntry(en) { select(en.id ? byId.get(en.id) || null : null, { restoring: true }); }
+  function goTrail(i) {
+    if (i < 0 || i >= trail.list.length) return;
+    trail.at = i;
+    restoreEntry(trail.list[i]);
+    drawTrail();
+    saveSoon();
+  }
+  function stepTrail(d) { try { history.go(d); } catch (e) { goTrail(trail.at + d); } }
+  window.addEventListener("popstate", (e) => {
+    const st = e.state || {};
+    if (typeof st.trail === "number" && trail.list[st.trail]) goTrail(st.trail);
+    else { const en = parseHash() || { id: null }; trail.list.splice(trail.at + 1); trail.list.push(en); trail.at = trail.list.length - 1; restoreEntry(en); drawTrail(); }
+  });
+  const entryLabel = (en) => (en.id ? (byId.get(en.id) || {}).label || "?" : "Overview");
+  function drawTrail() {
+    const back = trail.at > 0, fwd = trail.at < trail.list.length - 1;
+    const from = Math.max(0, trail.at - 3);
+    const crumbs = trail.list.slice(from, trail.at + 1).map((en, j) => {
+      const i = from + j;
+      return i === trail.at ? `<li aria-current="step">${esc(entryLabel(en))}</li>` : `<li><button type="button" data-go="${i}" title="Back to ${esc(entryLabel(en))}">${esc(entryLabel(en))}</button></li>`;
+    }).join("");
+    trailEl.innerHTML = `<button type="button" class="t-btn" data-step="-1" ${back ? "" : "disabled"} aria-label="Back" title="Back (⌘[)"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M6.5 1.5 3 5l3.5 3.5"/></svg></button><button type="button" class="t-btn" data-step="1" ${fwd ? "" : "disabled"} aria-label="Forward" title="Forward (⌘])"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 1.5 7 5 3.5 8.5"/></svg></button><ol class="crumbs">${crumbs}</ol>`;
+    trailEl.hidden = trail.list.length < 2;
+  }
+  trailEl.addEventListener("click", (e) => {
+    const s = e.target.closest("[data-step]");
+    if (s && !s.disabled) { stepTrail(+s.dataset.step); return; }
+    const g = e.target.closest("[data-go]");
+    if (g) stepTrail(+g.dataset.go - trail.at);
+  });
+
+  // ---------- what survives a reload: camera, moved dots, the trail (this tab only) ----------
+  const UIKEY = "mycylic:" + (DATA.hash || "");
+  const moved = {};
+  let saveT = 0;
+  function saveSoon() { if (!booted) return; clearTimeout(saveT); saveT = setTimeout(saveUi, 250); }
+  function saveUi() {
+    if (!booted) return;
+    try { sessionStorage.setItem(UIKEY, JSON.stringify({ tf, touched: !!cam.touched, moved, trail })); } catch (e) { /* no storage here */ }
+  }
+  function loadUi() { try { return JSON.parse(sessionStorage.getItem(UIKEY) || "null"); } catch (e) { return null; } }
+  window.addEventListener("pagehide", saveUi);
+
+  // ---------- finding ----------
+  const find = $("#find"), results = $("#results");
+  let found = [], active = 0;
+  function search() {
+    const q = find.value.trim().toLowerCase();
+    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q)).sort((a, b) => (b.share || 0) - (a.share || 0) || a.label.localeCompare(b.label)).slice(0, 8);
+    active = 0;
+    drawResults();
+  }
+  function drawResults() {
+    results.innerHTML = found.map((n, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === active}"><span>${esc(n.label)}</span><small>${esc(addrOf(n.id).slice(0, 8))}…</small></button>`).join("") || (find.value.trim() ? `<div class="muted" style="padding:6px 8px">Nothing here by that name</div>` : "");
+    results.hidden = !find.value.trim();
+    find.setAttribute("aria-expanded", String(!results.hidden));
+  }
+  function choose(i) {
+    const n = found[i];
+    if (!n) return;
+    find.value = "";
+    drawResults();
+    find.blur();
+    select(n, { frame: true });
+    canvas.focus({ preventScroll: true });
+  }
+  find.addEventListener("input", search);
+  find.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); active = clamp(active + (e.key === "ArrowDown" ? 1 : -1), 0, Math.max(0, found.length - 1)); drawResults(); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(active); }
+    else if (e.key === "Escape") { find.value = ""; drawResults(); find.blur(); }
+  });
+  results.addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-i]"); if (b) { e.preventDefault(); choose(+b.dataset.i); } });
+
+  // ---------- keys ----------
+  const keysEl = $("#keys");
+  function toggleKeys(on) {
+    keysEl.hidden = on === undefined ? !keysEl.hidden : !on;
+    for (const b of document.querySelectorAll("[data-keys]")) b.setAttribute("aria-expanded", String(!keysEl.hidden));
+  }
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-keys]")) { toggleKeys(); return; }
+    if (!keysEl.hidden && !e.target.closest("#keys")) toggleKeys(false);
+  });
+  const typingIn = (t) => !!t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable);
+  document.addEventListener("keydown", (e) => {
+    if (typingIn(document.activeElement)) return;
+    if (e.metaKey && !e.altKey && !e.shiftKey && (e.key === "[" || e.key === "]" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      stepTrail(e.key === "[" || e.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const [W, H] = cam.size();
+    if (ARROWS[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = ARROWS[e.key];
+      if (e.shiftKey || !state.pick) { cam.panBy(-dx * 90, -dy * 90); return; }
+      const p = state.pick;
+      const next = stepToward(p, neighbours(p), dx, dy) || stepToward(p, nodes, dx, dy);
+      if (next) { select(next); keepInView(next); }
+      return;
+    }
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); cam.zoomAt(W / 2, H / 2, tf.k * 1.6, true); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); cam.zoomAt(W / 2, H / 2, tf.k / 1.6, true); }
+    else if (e.key === "0") { e.preventDefault(); fit(); }
+    else if (e.key === "Enter" && state.pick) { e.preventDefault(); frame(state.pick); }
+    else if (e.key === "Escape") { if (!keysEl.hidden) toggleKeys(false); else if (state.pick) select(null); }
+    else if (e.key === "?") { e.preventDefault(); toggleKeys(); }
+    else if (e.key === "/") { e.preventDefault(); find.focus(); find.select(); }
+  });
+  function keepInView(n) {
+    const [W, H] = cam.size(), x = n.x * tf.k + tf.x, y = n.y * tf.k + tf.y, m = 60;
+    if (x < m || y < m || x > W - m || y > H - m) cam.go({ k: tf.k, x: W / 2 - n.x * tf.k, y: H / 2 - n.y * tf.k });
+  }
+  $("#zoom-in").addEventListener("click", () => { const [W, H] = cam.size(); cam.zoomAt(W / 2, H / 2, tf.k * 1.6, true); });
+  $("#zoom-out").addEventListener("click", () => { const [W, H] = cam.size(); cam.zoomAt(W / 2, H / 2, tf.k / 1.6, true); });
+  $("#fit").addEventListener("click", () => fit());
+
+  // ---------- the map's hands ----------
+  navigate(canvas, {
+    pick: (p) => pickAt(p.x, p.y),
+    tap: (n) => { if (n || state.pick) select(n || null); },
+    doubleTap: (n, p) => { if (n) { select(n); frame(n); } else cam.zoomAt(p.x, p.y, tf.k * 2, true); },
+    hover: (n, p) => hoverNode(n, p),
+    leave: () => hoverNode(null),
+    drag: {
+      start: (n) => { n.x0 = n.x; n.y0 = n.y; return true; },
+      move: (n, dx, dy) => { n.x = n.x0 + dx / tf.k; n.y = n.y0 + dy / tf.k; redraw(); },
+      end: (n, didMove) => { if (didMove) { moved[n.id] = [n.x, n.y]; saveSoon(); } },
+    },
+  });
+  let size = [0, 0];
+  new ResizeObserver(() => {
+    const [W, H] = cam.size();
+    if (size[0] && laidOut) tf = { k: tf.k, x: tf.x + (W - size[0]) / 2, y: tf.y + (H - size[1]) / 2 }; // keep the view
+    size = [W, H];
+    redraw();
+  }).observe(canvas);
+  darkMq.addEventListener("change", () => { readColors(); redraw(); });
+
+  // ---------- start ----------
+  let laidOut = false, readyFn;
+  const ready = new Promise((r) => { readyFn = r; });
+  function header() {
+    const chain = S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "";
+    $("#title").innerHTML = `<b>${esc(T.symbol || T.name || "Graph")}</b> on ${esc(chain)} · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = `${T.symbol || "Graph"} on ${chain} · Mycylic`;
+    const badge = $("#badge"), a = (DATA.anchors || [])[0];
+    if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else { badge.textContent = "Not on-chain yet"; badge.removeAttribute("href"); badge.title = DATA.ref ? `mycylic publish ${DATA.ref}` : "mycylic publish"; }
+    const tx = S.transfers || {};
+    $("#note").textContent = `${int(nodes.length)} accounts · ${int(edges.length)} ties from ${int(tx.count || 0)} transfers`;
+  }
+  function boot() {
+    readColors();
+    header();
+    renderDetails();
+    const saved = loadUi();
+    const busy = $("#busy");
+    const steps = layoutSteps();
+    const finish = () => {
+      laidOut = true;
+      busy.hidden = true;
+      if (saved && saved.moved) for (const id in saved.moved) { const n = byId.get(id), p = saved.moved[id]; if (n && Array.isArray(p)) { n.x = p[0]; n.y = p[1]; moved[id] = p; } }
+      if (saved && saved.trail && Array.isArray(saved.trail.list) && saved.trail.list.length) { trail.list = saved.trail.list.filter((en) => !en.id || byId.has(en.id)); trail.at = clamp(saved.trail.at | 0, 0, Math.max(0, trail.list.length - 1)); }
+      if (saved && saved.tf && saved.touched && isFinite(saved.tf.k)) { tf = saved.tf; cam.touched = now(); } else fit({ instant: true });
+      const start = parseHash();
+      if (start) select(byId.get(start.id), { restoring: true });
+      const here = entryNow();
+      if (!sameEntry(trail.list[trail.at], here)) { trail.list = [here]; trail.at = 0; }
+      try { history.replaceState({ ...(history.state || {}), trail: trail.at }, "", hashOf(here)); } catch (e) { /* the address can't change here */ }
+      booted = true;
+      drawTrail();
+      size = cam.size();
+      draw();
+      readyFn();
+    };
+    // Lay out in slices of a few milliseconds, so the page stays live; most graphs finish at once.
+    const t0 = now();
+    const slice = () => {
+      const s0 = now();
+      while (now() - s0 < 12) { if (steps.next().done) { finish(); return; } }
+      if (now() - t0 > 150) { busy.hidden = false; busy.textContent = `Laying out ${int(nodes.length)} accounts…`; }
+      setTimeout(slice, 0);
+    };
+    slice();
+  }
+  window.mycylic = {
+    ready,
+    state,
+    nodes,
+    byId,
+    camera: () => ({ ...tf }),
+    labels: () => labelsShown,
+    drawNow: () => draw(),
+    screenOf: (id) => { const n = byId.get(id); return n ? { x: n.x * tf.k + tf.x, y: n.y * tf.k + tf.y } : null; },
+    neighbours: (id) => neighbours(byId.get(id)).map((n) => n.id),
+  };
+  boot();
+})();
+</script>
+</body>
+</html>

@@ -18,5 +18,6 @@ pub mod rpc;
 pub mod store;
 pub mod time;
 pub mod tx;
+pub mod view;
 
 pub use error::{Context, Error, Result};

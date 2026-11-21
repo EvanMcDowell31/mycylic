@@ -5,3 +5,4 @@ mod fake_blockscout;
 mod fake_rpc;
 mod publish;
 mod token;
+mod viewer;
