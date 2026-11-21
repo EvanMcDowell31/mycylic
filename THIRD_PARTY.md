@@ -32,5 +32,8 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | RFC 6979, deterministic ECDSA | https://www.rfc-editor.org/rfc/rfc6979 | IETF Trust | Why signatures match published vectors byte for byte |
 | Trust Wallet wallet-core, `TestEthereumTransactionSigner.kt` (commit 1e34cc2) | https://github.com/trustwallet/wallet-core | Apache-2.0 | One EIP-1559 signing vector: a public test key and its exact signed transaction |
 | go-ethereum, `docs/_clef/apis.md` (commit 19d3f49) | https://github.com/ethereum/go-ethereum | LGPL-3.0 | One signed EIP-1559 transaction and its sender, for recovery |
+| Base docs, Throughput and Limits | https://docs.base.org/specifications/transactions/throughput-and-limits | Docs | The 2^24 gas cap per transaction (EIP-7825, on Base Sepolia since 20 Apr 2026) that bounds a chunk |
+| EIP-7623, calldata floor cost | https://eips.ethereum.org/EIPS/eip-7623 | CC0 | `intrinsic_gas` in `anchor.rs` |
+| go-ethereum legacypool `txMaxSize` (128 KiB) | https://github.com/ethereum/go-ethereum/blob/master/core/txpool/legacypool/legacypool.go | LGPL-3.0 | Why a chunk stays near 100 kB |
 | Howard Hinnant, chrono-compatible date algorithms | https://howardhinnant.github.io/date_algorithms.html | Public domain | `days_from_civil` and `civil_from_days` in `src/time.rs` |
 | RFC 3339 | https://www.rfc-editor.org/rfc/rfc3339 | IETF Trust | The time format in versions |

@@ -5,11 +5,15 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use std::time::Duration;
+
+use crate::chain;
 use crate::graph::Version;
 use crate::key::TestnetKey;
 use crate::network::{BASE_SEPOLIA, Network};
-use crate::store::Store;
-use crate::{Context, Error, Result, bail};
+use crate::rpc::Rpc;
+use crate::store::{Anchor, Store};
+use crate::{Context, Error, Result, bail, time};
 
 pub const USAGE: &str = "\
 mycylic: graphs you make, traverse and see, with every version on a blockchain
@@ -94,6 +98,9 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     match cmd.as_str() {
         "log" => log(rest, env, out),
         "address" => address(rest, env, out),
+        "publish" => publish(rest, env, out).await,
+        "fetch" => fetch(rest, env, out).await,
+        "verify" => verify(rest, env, out).await,
         "help" | "-h" | "--help" => Ok(out.write_all(USAGE.as_bytes())?),
         "version" | "-V" | "--version" => {
             Ok(writeln!(out, "mycylic {}", env!("CARGO_PKG_VERSION"))?)
@@ -154,6 +161,14 @@ impl Flags {
         Ok(f)
     }
 
+    pub fn val(&self, name: &str) -> Option<&str> {
+        self.vals.get(name).map(String::as_str)
+    }
+
+    pub fn on(&self, name: &str) -> bool {
+        self.on.contains(name)
+    }
+
     /// At most `n` positional arguments.
     pub fn at_most(&self, n: usize) -> Result<()> {
         if self.pos.len() > n {
@@ -178,6 +193,158 @@ fn address(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     let a = key.address();
     writeln!(out, "{a}")?;
     eprintln!("on base-sepolia: {}/address/{a}", BASE_SEPOLIA.explorer);
+    Ok(())
+}
+
+// ---------- publish, fetch, verify ----------
+
+/// A client for the network's own public endpoint, or for `--rpc`.
+fn rpc_for(url: Option<&str>, net: &Network) -> Result<Rpc> {
+    Rpc::new(url.unwrap_or(net.rpc), Duration::from_millis(250))
+}
+
+async fn publish(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["network", "rpc"], &["hash-only", "again"])?;
+    f.at_most(1)?;
+    let store = env.store();
+    let (hash, _) = store.resolve(f.pos.first().map(String::as_str))?;
+    let net = Network::by_name(f.val("network").unwrap_or(BASE_SEPOLIA.name))?;
+    let hash_only = f.on("hash-only");
+    let mode = if hash_only { "hash-only" } else { "full" };
+    if !f.on("again")
+        && let Some(a) = store
+            .anchors(&hash)?
+            .into_iter()
+            .find(|a| a.network == net.name && a.mode == mode)
+    {
+        writeln!(
+            out,
+            "{hash} is already on {} ({mode}): {}",
+            net.name,
+            net.tx_url(a.head())
+        )?;
+        writeln!(out, "  (--again sends it once more)")?;
+        return Ok(());
+    }
+    let key = TestnetKey::load(&env.config_dir)?;
+    let v = store.get(&hash)?;
+    let bytes = store.bytes(&hash)?;
+    let rpc = rpc_for(f.val("rpc"), net)?;
+    eprintln!(
+        "publishing {hash} to {} ({mode}, {} bytes) from {}",
+        net.name,
+        bytes.len(),
+        key.address()
+    );
+    let job = chain::Job {
+        hash: &hash,
+        canonical: &bytes,
+        parent: v.parent.as_deref(),
+        hash_only,
+    };
+    let a = chain::publish(&rpc, net, &key, job).await?;
+    store.add_anchor(&hash, a.clone())?;
+    let n = a.txs.len();
+    writeln!(
+        out,
+        "on-chain: {hash} on {} ({mode}, {n} transaction{})",
+        net.name,
+        if n == 1 { "" } else { "s" }
+    )?;
+    writeln!(out, "  {}", net.tx_url(a.head()))?;
+    writeln!(
+        out,
+        "  rebuild it from the chain alone: mycylic fetch {}",
+        a.head()
+    )?;
+    Ok(())
+}
+
+async fn fetch(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["network", "rpc", "name"], &[])?;
+    f.at_most(1)?;
+    let tx = f
+        .pos
+        .first()
+        .context(|| format!("fetch needs a transaction hash\n\n{USAGE}"))?;
+    let net = Network::by_name(f.val("network").unwrap_or(BASE_SEPOLIA.name))?;
+    let rpc = rpc_for(f.val("rpc"), net)?;
+    let r = chain::fetch(&rpc, net, tx).await?;
+    let store = env.store();
+    let anchor = Anchor {
+        network: net.name.into(),
+        chain_id: net.chain_id,
+        mode: if r.hash_only { "hash-only" } else { "full" }.into(),
+        txs: r.txs.clone(),
+        from: r.from.checksum(),
+        block: r.block,
+        recorded: time::now_rfc3339(),
+    };
+    let Some(bytes) = &r.bytes else {
+        writeln!(out, "{tx} anchors version {} by its hash only", r.hash)?;
+        writeln!(out, "  parent {}", r.parent.as_deref().unwrap_or("none"))?;
+        if store.has(&r.hash) {
+            store.add_anchor(&r.hash, anchor)?;
+            writeln!(
+                out,
+                "  this store holds that version, so its hash is confirmed"
+            )?;
+        } else {
+            writeln!(
+                out,
+                "  the graph itself is not on-chain, and this store doesn't hold it"
+            )?;
+        }
+        return Ok(());
+    };
+    let v = Version::from_canonical(bytes)?;
+    let hash = store.put(&v)?;
+    if hash != r.hash {
+        bail!("stored as {hash}, not {}", r.hash);
+    }
+    store.add_anchor(&hash, anchor)?;
+    if let Some(name) = f.val("name") {
+        store.set_ref(name, &hash)?;
+    }
+    let n = r.txs.len();
+    writeln!(
+        out,
+        "rebuilt {hash} from {n} transaction{} on {}: the hash matches",
+        if n == 1 { "" } else { "s" },
+        net.name
+    )?;
+    writeln!(
+        out,
+        "  {} · {} nodes · {} edges · {}",
+        v.created,
+        v.nodes.len(),
+        v.edges.len(),
+        describe(&v)
+    )?;
+    Ok(())
+}
+
+async fn verify(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["rpc"], &[])?;
+    f.at_most(1)?;
+    let store = env.store();
+    let (hash, _) = store.resolve(f.pos.first().map(String::as_str))?;
+    let anchors = store.anchors(&hash)?;
+    if anchors.is_empty() {
+        bail!("{hash} is not on-chain yet: `mycylic publish` puts it there");
+    }
+    let local = store.bytes(&hash)?;
+    for a in &anchors {
+        let net = Network::by_name(&a.network)?;
+        let rpc = rpc_for(f.val("rpc"), net)?;
+        chain::verify(&rpc, net, &hash, &local, a).await?;
+        writeln!(
+            out,
+            "ok: {} carries {hash} ({})",
+            net.tx_url(a.head()),
+            a.mode
+        )?;
+    }
     Ok(())
 }
 
