@@ -29,6 +29,15 @@ pub fn hash32(s: &str) -> Result<[u8; 32]> {
     }
 }
 
+/// Decodes a `0x`-hex 64-byte hash, as versions are named.
+pub fn hash64(s: &str) -> Result<[u8; 64]> {
+    let b = unhex(s)?;
+    match <[u8; 64]>::try_from(b.as_slice()) {
+        Ok(h) => Ok(h),
+        Err(_) => bail!("{s:?} is not a 64-byte hash"),
+    }
+}
+
 /// A 20-byte account address.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Address(pub [u8; 20]);

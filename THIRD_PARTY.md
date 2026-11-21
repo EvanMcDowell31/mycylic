@@ -16,7 +16,8 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | rustls 0.23.46 | https://crates.io/crates/rustls | Apache-2.0 OR ISC OR MIT | TLS for reqwest, with the ring provider (no OpenSSL) |
 | serde 1.0.229 | https://crates.io/crates/serde | MIT OR Apache-2.0 | Reading and writing JSON |
 | serde_json 1.0.154 | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | JSON values and string escaping for canonical JSON |
-| sha3 0.12.0 | https://crates.io/crates/sha3 | MIT OR Apache-2.0 | keccak-256 |
+| sha2 0.11.1 | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | SHA-512, which names every version (CNSA 2.0) |
+| sha3 0.12.0 | https://crates.io/crates/sha3 | MIT OR Apache-2.0 | keccak-256 where Ethereum requires it: addresses, transaction hashes, EIP-55 |
 | tokio 1.54.1 | https://crates.io/crates/tokio | MIT | The async runtime under axum and reqwest |
 
 ## Sources
@@ -27,6 +28,8 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | PublicNode (Allnodes), Base RPC | https://base-rpc.publicnode.com | Public API, free, no key | Base Transfer logs, balances, code and block times (read-only); tried first |
 | 1RPC (Automata), Base RPC | https://1rpc.io/base | Public API, free, no key | The same, when PublicNode doesn't answer |
 | Base Sepolia public RPC | https://sepolia.base.org | Public API | Publishing, fetching and verifying on the test network |
+| FIPS 180-4, Secure Hash Standard (SHA-512), and FIPS 180-2's examples | https://csrc.nist.gov/pubs/fips/180-4/upd1/final | US government work | Version names, and the `abc` and empty-string vectors in `canon.rs` |
+| NSA CNSA 2.0 | https://en.wikipedia.org/wiki/Commercial_National_Security_Algorithm_Suite | Public | Why SHA-512, and the plan for vaults (AES-256-GCM, ML-KEM-1024, ML-DSA-87) |
 | EIP-55, mixed-case checksum addresses | https://eips.ethereum.org/EIPS/eip-55 | CC0 | The checksum and its test vectors |
 | EIP-155, replay protection | https://eips.ethereum.org/EIPS/eip-155 | CC0 | Its worked example tests RLP, keccak and RFC 6979 signing (`tx.rs`) |
 | EIP-1559 and EIP-2718, typed fee-market transactions | https://eips.ethereum.org/EIPS/eip-1559 | CC0 | The transaction Mycylic signs: `0x02 ‖ rlp([...])` |

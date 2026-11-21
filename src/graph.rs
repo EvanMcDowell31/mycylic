@@ -1,7 +1,7 @@
 //! The graph format, version 1: what a version holds, and how its bytes and its hash are made.
 //!
 //! A version is canonical JSON (see [`crate::canon`]) with nodes sorted by `id` and edges by
-//! `(from, to, kind)`. Its name is keccak-256 of those bytes. Anything learned after hashing, such
+//! `(from, to, kind)`. Its name is SHA-512 of those bytes (CNSA 2.0). Anything learned after hashing, such
 //! as the transaction that carries it or the ref that points at it, lives beside it in the store.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use crate::eth::Address;
 use crate::{Result, bail, canon, num, time};
 
-pub const FORMAT: &str = "mycylic/1";
+/// Version 2 names versions by SHA-512; version 1 (keccak-256) was never published.
+pub const FORMAT: &str = "mycylic/2";
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -91,7 +92,7 @@ impl Version {
         canon::to_vec(&v)
     }
 
-    /// keccak-256 of the canonical bytes, as `0x`-hex.
+    /// SHA-512 of the canonical bytes, as `0x`-hex.
     pub fn hash(&self) -> Result<String> {
         Ok(canon::hash_hex(&self.canonical()?))
     }
@@ -164,9 +165,9 @@ impl Version {
     }
 }
 
-/// `0x` and 64 lower-case hex digits.
+/// `0x` and 128 lower-case hex digits: a SHA-512 version name.
 pub fn is_hash(s: &str) -> bool {
-    s.len() == 66
+    s.len() == 130
         && s.starts_with("0x")
         && s[2..]
             .bytes()
@@ -566,7 +567,7 @@ mod tests {
         // Pinned, so a change to the format can't slip by unnoticed.
         assert_eq!(
             va.hash().unwrap(),
-            "0xbf7da88fa24c4dce2a6b3be935e854be4eec806ea585b3d6853a5c39c897974e"
+            "0x36c0f671ab485fe2a48bf8fe98f0efcd75e10768b95a9d87977c8d13d861fc445d380d1ea634cfef8a50e9e619b4237bbeaed3f19984c9bebe3db1b51ddbe56f"
         );
     }
 
@@ -611,7 +612,7 @@ mod tests {
             concat!(
                 r#"{"created":"2026-11-21T00:00:00Z","#,
                 r#""edges":[{"count":1,"first":"2026-11-21T00:00:00Z","from":"eth:0x01","kind":"transfer","last":"2026-11-21T00:00:00Z","to":"eth:0x02","total":"5"}],"#,
-                r#""format":"mycylic/1","#,
+                r#""format":"mycylic/2","#,
                 r#""nodes":[{"balance":"5","id":"eth:0x01","kind":"address","label":"a","share":1,"tags":[]},"#,
                 r#"{"id":"eth:0x02","kind":"contract","label":"b","tags":["x","y"]}],"#,
                 r#""parent":null,"source":{"a":"x","z":1}}"#

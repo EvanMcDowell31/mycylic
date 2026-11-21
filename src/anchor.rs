@@ -1,29 +1,34 @@
-//! How a version rides in calldata: the `MYCY` layout, format 1.
+//! How a version rides in calldata: the `MYCY` layout, format 2.
 //!
 //! ```text
 //! offset  bytes  field
 //! 0       4      "MYCY"
-//! 4       1      format (1)
-//! 5       1      flags: bit 0 = hash-only; the rest are 0
+//! 4       1      format (2)
+//! 5       1      flags: bit 0 = hash-only; bit 1 is kept for outside anchors (a hash another
+//!                tool hands over, such as Irie's sidebar head) and bit 2 for compression; the
+//!                rest are 0
 //! 6       2      chunk index i, big-endian, from 0
 //! 8       2      chunk count n
-//! 10      32     version hash
-//! 42      32     parent hash (zeros when there is none)
-//! 74      32·k   in the last chunk only (k = n − 1): the hashes of the transactions before it
+//! 10      64     version hash, SHA-512
+//! 74      64     parent hash (zeros when there is none)
+//! 138     32·k   in the last chunk only (k = n − 1): the hashes of the transactions before it,
+//!                keccak-256 as Ethereum names transactions
 //! …       …      payload: chunk i of the canonical JSON (nothing when hash-only)
 //! ```
 //!
 //! A big graph goes out as several transactions with consecutive nonces. The last one, the head,
 //! lists the others; transaction hashes are known before sending, so it can. And since a nonce is
 //! mined only after every nonce before it, a mined head means every chunk is on the chain.
+//!
+//! Format 1 (keccak-256 names, 32-byte fields) was never put on a chain, so only format 2 is read.
 
 use crate::{Result, bail};
 
 pub const MAGIC: [u8; 4] = *b"MYCY";
-pub const FORMAT: u8 = 1;
+pub const FORMAT: u8 = 2;
 pub const HASH_ONLY: u8 = 0x01;
 /// Bytes before the chunk list and payload.
-pub const HEADER: usize = 74;
+pub const HEADER: usize = 138;
 /// Payload bytes per transaction: under the 128 KiB that geth's and reth's pools take, with room
 /// for the header and the chunk list. Base also caps a transaction at 2^24 gas (EIP-7825); 100 kB
 /// of calldata costs at most about 4.1 M under EIP-7623's floor.
@@ -35,8 +40,8 @@ pub struct Chunk {
     pub flags: u8,
     pub index: u16,
     pub count: u16,
-    pub version: [u8; 32],
-    pub parent: Option<[u8; 32]>,
+    pub version: [u8; 64],
+    pub parent: Option<[u8; 64]>,
     /// In the last chunk: the transaction hashes of chunks `0..count-1`.
     pub earlier: Vec<[u8; 32]>,
     pub payload: Vec<u8>,
@@ -59,7 +64,7 @@ impl Chunk {
         b.extend_from_slice(&self.index.to_be_bytes());
         b.extend_from_slice(&self.count.to_be_bytes());
         b.extend_from_slice(&self.version);
-        b.extend_from_slice(&self.parent.unwrap_or([0; 32]));
+        b.extend_from_slice(&self.parent.unwrap_or([0; 64]));
         for h in &self.earlier {
             b.extend_from_slice(h);
         }
@@ -86,12 +91,12 @@ impl Chunk {
         if count == 0 || index >= count || usize::from(count) > MAX_CHUNKS {
             bail!("bad chunk numbering: {index} of {count}");
         }
-        let word = |at: usize| -> [u8; 32] {
-            let mut w = [0u8; 32];
-            w.copy_from_slice(&data[at..at + 32]);
+        let wide = |at: usize| -> [u8; 64] {
+            let mut w = [0u8; 64];
+            w.copy_from_slice(&data[at..at + 64]);
             w
         };
-        let (version, parent) = (word(10), word(42));
+        let (version, parent) = (wide(10), wide(74));
         let mut at = HEADER;
         let mut earlier = Vec::new();
         if index + 1 == count {
@@ -100,7 +105,9 @@ impl Chunk {
                 bail!("the head chunk is too short to list {k} earlier chunks");
             }
             for _ in 0..k {
-                earlier.push(word(at));
+                let mut h = [0u8; 32];
+                h.copy_from_slice(&data[at..at + 32]);
+                earlier.push(h);
                 at += 32;
             }
         }
@@ -109,7 +116,7 @@ impl Chunk {
             index,
             count,
             version,
-            parent: (parent != [0; 32]).then_some(parent),
+            parent: (parent != [0; 64]).then_some(parent),
             earlier,
             payload: data[at..].to_vec(),
         };
@@ -125,8 +132,8 @@ impl Chunk {
 
 /// Splits a version's canonical bytes into chunks (the head's list is filled in when signing).
 pub fn plan(
-    version: [u8; 32],
-    parent: Option<[u8; 32]>,
+    version: [u8; 64],
+    parent: Option<[u8; 64]>,
     canonical: &[u8],
     hash_only: bool,
 ) -> Result<Vec<Chunk>> {
@@ -202,14 +209,14 @@ mod tests {
             flags: 0,
             index: 2,
             count: 3,
-            version: [7; 32],
-            parent: Some([9; 32]),
+            version: [7; 64],
+            parent: Some([9; 64]),
             earlier: vec![[1; 32], [2; 32]],
             payload: b"{\"a\":1}".to_vec(),
         };
         let b = c.encode();
         assert_eq!(&b[..4], b"MYCY");
-        assert_eq!(&b[4..10], &[1, 0, 0, 2, 0, 3]);
+        assert_eq!(&b[4..10], &[2, 0, 0, 2, 0, 3]);
         assert_eq!(b.len(), HEADER + 64 + 7);
         assert_eq!(Chunk::decode(&b).unwrap(), c);
 
@@ -220,14 +227,14 @@ mod tests {
             ..c.clone()
         };
         let b = mid.encode();
-        assert_eq!(&b[42..74], &[0; 32], "no parent is written as zeros");
+        assert_eq!(&b[74..138], &[0; 64], "no parent is written as zeros");
         assert_eq!(Chunk::decode(&b).unwrap(), mid);
     }
 
     #[test]
     fn plans_and_reassembles() {
         let bytes: Vec<u8> = (0..250_001u32).map(|i| (i % 251) as u8 + 1).collect();
-        let chunks = plan([3; 32], None, &bytes, false).unwrap();
+        let chunks = plan([3; 64], None, &bytes, false).unwrap();
         assert_eq!(chunks.len(), 3);
         assert!(chunks.iter().all(|c| c.count == 3));
         assert_eq!(chunks[2].payload.len(), 50_001);
@@ -237,7 +244,7 @@ mod tests {
         swapped.swap(0, 1);
         assert!(reassemble(&swapped).is_err());
 
-        let h = plan([3; 32], Some([4; 32]), &bytes, true).unwrap();
+        let h = plan([3; 64], Some([4; 64]), &bytes, true).unwrap();
         assert_eq!(h.len(), 1);
         assert!(h[0].hash_only() && h[0].payload.is_empty());
         assert_eq!(Chunk::decode(&h[0].encode()).unwrap(), h[0]);
@@ -247,16 +254,16 @@ mod tests {
     fn refuses_what_is_not_ours() {
         assert!(Chunk::decode(b"").is_err());
         assert!(Chunk::decode(&[0u8; 100]).is_err());
-        let mut b = plan([3; 32], None, b"{}", false).unwrap()[0].encode();
-        b[4] = 2;
+        let mut b = plan([3; 64], None, b"{}", false).unwrap()[0].encode();
+        b[4] = 1; // keccak-named format 1 was never published, so it isn't read
         assert!(
             Chunk::decode(&b)
                 .unwrap_err()
                 .to_string()
-                .contains("format 2")
+                .contains("format 1")
         );
         let too_big = vec![1u8; CHUNK * MAX_CHUNKS + 1];
-        assert!(plan([3; 32], None, &too_big, false).is_err());
+        assert!(plan([3; 64], None, &too_big, false).is_err());
     }
 
     #[test]

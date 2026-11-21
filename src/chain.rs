@@ -45,8 +45,8 @@ pub async fn publish(rpc: &Rpc, net: &Network, key: &TestnetKey, job: Job<'_>) -
         bail!("these bytes are not version {}", job.hash);
     }
     let from = key.address();
-    let version = eth::hash32(job.hash)?;
-    let parent = job.parent.map(eth::hash32).transpose()?;
+    let version = eth::hash64(job.hash)?;
+    let parent = job.parent.map(eth::hash64).transpose()?;
     let mut chunks = anchor::plan(version, parent, job.canonical, job.hash_only)?;
     let n = chunks.len();
 
