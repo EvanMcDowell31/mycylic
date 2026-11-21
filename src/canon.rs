@@ -33,6 +33,21 @@ pub fn sha512(bytes: &[u8]) -> [u8; 64] {
     Sha512::digest(bytes).into()
 }
 
+/// SHA-512 of some bytes as an OCI-style digest, `sha512:` and 128 hex digits: how Irie names its
+/// versions, and how Mycylic names what it reads from them, such as a zen's state.
+pub fn digest(bytes: &[u8]) -> String {
+    format!("sha512:{}", hex::encode(sha512(bytes)))
+}
+
+/// `sha512:` and 128 lower-case hex digits.
+pub fn is_digest(s: &str) -> bool {
+    s.strip_prefix("sha512:").is_some_and(|h| {
+        h.len() == 128
+            && h.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// 2^53: past it, an IEEE 754 double (what RFC 8785 numbers are) skips integers.
 const MAX_INT: u64 = 1 << 53;
 
@@ -105,6 +120,15 @@ mod tests {
             hash_hex(b""),
             "0xcf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
         );
+    }
+
+    #[test]
+    fn digests() {
+        let d = digest(b"abc");
+        assert!(d.starts_with("sha512:ddaf35a1") && is_digest(&d));
+        assert!(!is_digest(&d.to_uppercase()));
+        assert!(!is_digest(&hash_hex(b"abc")));
+        assert!(!is_digest(&d[..100]));
     }
 
     #[test]

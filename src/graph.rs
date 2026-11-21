@@ -1,8 +1,13 @@
-//! The graph format, version 1: what a version holds, and how its bytes and its hash are made.
+//! The graph format, version 2: what a version holds, and how its bytes and its hash are made.
 //!
 //! A version is canonical JSON (see [`crate::canon`]) with nodes sorted by `id` and edges by
 //! `(from, to, kind)`. Its name is SHA-512 of those bytes (CNSA 2.0). Anything learned after hashing, such
 //! as the transaction that carries it or the ref that points at it, lives beside it in the store.
+//!
+//! Two kinds of graph use it so far:
+//! - **A token** ([`token_graph`]): accounts and contracts as nodes, transfers as edges.
+//! - **A history of versions kept elsewhere**, such as Irie's zen ([`crate::zen`]): each state the
+//!   thing has been in is a node, and each step from one state to the next is an edge.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -35,6 +40,20 @@ pub enum Kind {
     Address,
     Contract,
     Token,
+    /// One state of a history kept elsewhere: its id is the `sha512:` digest of its `settings`.
+    State,
+}
+
+/// A version in a history kept elsewhere, as that history names it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    /// Its `sha512:` name.
+    pub name: String,
+    /// When it was made, RFC 3339 in UTC to the second.
+    pub created: String,
+    /// What changed, in the history's own words.
+    pub why: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,12 +73,24 @@ pub struct Node {
     /// Explorer tags, sorted.
     #[serde(default)]
     pub tags: Vec<String>,
+    /// For a state: the versions that had it, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub versions: Vec<Entry>,
+    /// For a state: seconds it was kept before a later version replaced it. The newest version's
+    /// time is still running, so it is left out (the source says since when).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<u64>,
+    /// For a state: the settings it stands for, whose canonical bytes hash to its id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
 }
 
 /// Kept in alphabetical order, so sorting by the enum sorts by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EdgeKind {
+    /// From one state to the next: the versions that made that change.
+    Step,
     Transfer,
 }
 
@@ -69,13 +100,17 @@ pub struct Edge {
     pub from: String,
     pub to: String,
     pub kind: EdgeKind,
-    /// How many transfers this edge stands for.
+    /// How many transfers or steps this edge stands for.
     pub count: u64,
-    /// The sum moved, in base units, as a decimal string.
-    pub total: String,
-    /// The first and last of those transfers, RFC 3339 in UTC.
+    /// For transfers: the sum moved, in base units, as a decimal string.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total: Option<String>,
+    /// The first and last of those transfers or steps, RFC 3339 in UTC.
     pub first: String,
     pub last: String,
+    /// For steps: the versions that took it, oldest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Entry>,
 }
 
 impl Version {
@@ -143,14 +178,34 @@ impl Version {
             if n.share.is_some_and(|s| s > 10_000) {
                 bail!("node {} has a share over 10000 basis points", n.id);
             }
+            if n.kind == Kind::State {
+                let Some(settings) = n.settings.as_ref().filter(|s| s.is_object()) else {
+                    bail!("state {} has no settings", n.id);
+                };
+                if canon::digest(&canon::to_vec(settings)?) != n.id {
+                    bail!("state {} is not the digest of its settings", n.id);
+                }
+                if n.versions.is_empty() {
+                    bail!("state {} lists no versions", n.id);
+                }
+            }
+            check_entries(&n.id, &n.versions)?;
         }
         for e in &self.edges {
             if !ids.contains(e.from.as_str()) || !ids.contains(e.to.as_str()) {
                 bail!("edge {} → {} names a node that isn't there", e.from, e.to);
             }
-            if !num::is_canonical(&e.total) || e.count == 0 {
-                bail!("edge {} → {} has a bad count or total", e.from, e.to);
+            let ok = e.count > 0
+                && match e.kind {
+                    EdgeKind::Transfer => {
+                        e.steps.is_empty() && e.total.as_deref().is_some_and(num::is_canonical)
+                    }
+                    EdgeKind::Step => e.total.is_none() && e.count == e.steps.len() as u64,
+                };
+            if !ok {
+                bail!("edge {} → {} has a bad count, total or steps", e.from, e.to);
             }
+            check_entries(&format!("edge {} → {}", e.from, e.to), &e.steps)?;
             for t in [&e.first, &e.last] {
                 if time::normalize(t).as_deref() != Some(t.as_str()) {
                     bail!(
@@ -163,6 +218,23 @@ impl Version {
         }
         Ok(())
     }
+}
+
+/// Each entry is named by a `sha512:` digest and dated RFC 3339 in UTC, to the second.
+fn check_entries(owner: &str, entries: &[Entry]) -> Result<()> {
+    for x in entries {
+        if !canon::is_digest(&x.name) {
+            bail!("{owner} lists {:?}, not a sha512: name", x.name);
+        }
+        if time::normalize(&x.created).as_deref() != Some(x.created.as_str()) {
+            bail!(
+                "{owner} lists {} at {:?}, not RFC 3339 in UTC",
+                x.name,
+                x.created
+            );
+        }
+    }
+    Ok(())
 }
 
 /// `0x` and 128 lower-case hex digits: a SHA-512 version name.
@@ -377,6 +449,9 @@ pub fn token_graph(d: &TokenData, parent: Option<String>, created: String) -> Re
                 balance,
                 share,
                 tags,
+                versions: Vec::new(),
+                kept: None,
+                settings: None,
             }
         })
         .collect();
@@ -388,9 +463,10 @@ pub fn token_graph(d: &TokenData, parent: Option<String>, created: String) -> Re
             to: id(&to),
             kind: EdgeKind::Transfer,
             count: e.count,
-            total: e.total,
+            total: Some(e.total),
             first: time::rfc3339(e.first),
             last: time::rfc3339(e.last),
+            steps: Vec::new(),
         })
         .collect();
 
@@ -539,8 +615,18 @@ mod tests {
         );
         let e = &v.edges[0];
         assert_eq!(
-            (e.count, e.total.as_str(), e.first.as_str(), e.last.as_str()),
-            (2, "12", "2023-11-14T22:13:20Z", "2023-11-14T22:15:00Z")
+            (
+                e.count,
+                e.total.as_deref(),
+                e.first.as_str(),
+                e.last.as_str()
+            ),
+            (
+                2,
+                Some("12"),
+                "2023-11-14T22:13:20Z",
+                "2023-11-14T22:15:00Z"
+            )
         );
         assert_eq!(
             v.source["transfers"],
@@ -586,6 +672,9 @@ mod tests {
                     balance: None,
                     share: None,
                     tags: vec!["y".into(), "x".into(), "y".into()],
+                    versions: vec![],
+                    kept: None,
+                    settings: None,
                 },
                 Node {
                     id: "eth:0x01".into(),
@@ -594,6 +683,9 @@ mod tests {
                     balance: Some("5".into()),
                     share: Some(1),
                     tags: vec![],
+                    versions: vec![],
+                    kept: None,
+                    settings: None,
                 },
             ],
             edges: vec![Edge {
@@ -601,9 +693,10 @@ mod tests {
                 to: "eth:0x02".into(),
                 kind: EdgeKind::Transfer,
                 count: 1,
-                total: "5".into(),
+                total: Some("5".into()),
                 first: "2026-11-21T00:00:00Z".into(),
                 last: "2026-11-21T00:00:00Z".into(),
+                steps: vec![],
             }],
         };
         let bytes = v.canonical().unwrap();
