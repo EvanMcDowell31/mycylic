@@ -1,4 +1,10 @@
-//! Canonical JSON: keys sorted by their bytes, no whitespace, integers only.
+//! Canonical JSON: RFC 8785 (the JSON Canonicalization Scheme) for integers within ±2^53.
+//!
+//! - Keys are sorted by their UTF-16 code units, as RFC 8785 says. That is byte order for every key
+//!   below U+E000, so for ASCII keys it is plain sorting.
+//! - No whitespace, and strings carry only the escapes JSON requires (serde_json writes those).
+//! - Numbers are integers within ±2^53, where every RFC 8785 writer gives the same digits. Irie's
+//!   zen versions keep the same rule (Irie's `docs/proposals/zen.md` §4), so one writer checks both.
 //!
 //! The writer sorts keys itself rather than trusting `serde_json::Map` to be a `BTreeMap`: any crate
 //! in the build that turns on serde_json's `preserve_order` feature would silently change that.
@@ -27,13 +33,21 @@ pub fn sha512(bytes: &[u8]) -> [u8; 64] {
     Sha512::digest(bytes).into()
 }
 
+/// 2^53: past it, an IEEE 754 double (what RFC 8785 numbers are) skips integers.
+const MAX_INT: u64 = 1 << 53;
+
 fn write(v: &Value, out: &mut Vec<u8>) -> Result<()> {
     match v {
         Value::Null => out.extend_from_slice(b"null"),
         Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
         Value::Number(n) => {
-            if n.is_f64() {
-                bail!("canonical JSON has no floats, and found {n}");
+            let safe = match (n.as_i64(), n.as_u64()) {
+                (Some(i), _) => i.unsigned_abs() <= MAX_INT,
+                (None, Some(u)) => u <= MAX_INT,
+                _ => bail!("canonical JSON has no floats, and found {n}"),
+            };
+            if !safe {
+                bail!("canonical JSON keeps integers within ±2^53, and found {n}");
             }
             out.extend_from_slice(n.to_string().as_bytes());
         }
@@ -50,7 +64,7 @@ fn write(v: &Value, out: &mut Vec<u8>) -> Result<()> {
         }
         Value::Object(map) => {
             let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
+            keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
             out.push(b'{');
             for (i, k) in keys.into_iter().enumerate() {
                 if i > 0 {
@@ -94,8 +108,53 @@ mod tests {
     }
 
     #[test]
-    fn refuses_floats() {
+    fn refuses_floats_and_unsafe_integers() {
         assert!(to_vec(&json!({"a": 1.5})).is_err());
         assert!(to_vec(&json!({"a": -2})).is_ok());
+        assert_eq!(to_vec(&json!([1u64 << 53])).unwrap(), b"[9007199254740992]");
+        assert_eq!(
+            to_vec(&json!([-(1i64 << 53)])).unwrap(),
+            b"[-9007199254740992]"
+        );
+        assert!(to_vec(&json!([(1u64 << 53) + 1])).is_err());
+        assert!(to_vec(&json!([-(1i64 << 53) - 1])).is_err());
+        assert!(to_vec(&json!([u64::MAX])).is_err());
+    }
+
+    /// RFC 8785 §3.2.3: keys sort by UTF-16 code units, so the emoji (a surrogate pair, D83D)
+    /// comes before U+FB33, though its UTF-8 bytes sort after.
+    #[test]
+    fn rfc8785_key_order() {
+        let v: Value = serde_json::from_str(
+            r#"{"\u20ac":"Euro Sign","\r":"Carriage Return","\ufb33":"Hebrew Letter Dalet With Dagesh","1":"One","\ud83d\ude00":"Emoji: Grinning Face","\u0080":"Control","\u00f6":"Latin Small Letter O With Diaeresis"}"#,
+        )
+        .unwrap();
+        let out = String::from_utf8(to_vec(&v).unwrap()).unwrap();
+        let values: Vec<&str> = out.split('"').skip(3).step_by(4).collect();
+        assert_eq!(
+            values,
+            [
+                "Carriage Return",
+                "One",
+                "Control",
+                "Latin Small Letter O With Diaeresis",
+                "Euro Sign",
+                "Emoji: Grinning Face",
+                "Hebrew Letter Dalet With Dagesh"
+            ]
+        );
+        // U+0080 is written as itself: RFC 8785 escapes only what JSON must.
+        assert!(out.starts_with("{\"\\r\":\"Carriage Return\",\"1\":\"One\",\"\u{80}\":"));
+    }
+
+    /// RFC 8785 §3.2.2.2: only the escapes JSON requires, lower-case hex, and `/` left alone.
+    #[test]
+    fn rfc8785_strings() {
+        let v: Value =
+            serde_json::from_str(r#"["\u20ac$\u000F\u000aA'\u0042\u0022\u005c\\\"\/"]"#).unwrap();
+        assert_eq!(
+            String::from_utf8(to_vec(&v).unwrap()).unwrap(),
+            r#"["€$\u000f\nA'B\"\\\\\"/"]"#
+        );
     }
 }
