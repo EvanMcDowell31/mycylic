@@ -40,20 +40,34 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - `sha3` for keccak-256
   - `k256` for secp256k1 signing
   - `hex`
-- Write RLP and EIP-1559 transaction encoding by hand, checked against published test vectors, unless a small crate earns its place.
+  - `getrandom` for the testnet key
+- RLP and EIP-1559 encoding are written by hand (`src/rlp.rs`, `src/tx.rs`) and checked against published vectors: EIP-155's example, wallet-core's signed EIP-1559 transaction, go-ethereum's Clef sample.
 - The viewer is one self-contained HTML page, like markets-tree's `index.html`: vanilla JS, no build step, using the fluid traversal ways from the fluid-graph-navigation skill.
-- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` and `refs/<name>`.
+- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` run moved) and `anchors/<hash>.json` (on-chain transactions, recorded beside a version).
 
 ## Commands
 
-Add them here as they come to exist.
+Start with `export PATH="$HOME/.cargo/bin:$PATH"`.
+
+- **Gates:** `cargo fmt --check`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo clippy --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo test`.
+- **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`). All integration tests share one binary, `tests/it/`.
+- **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844 and skips when `headless_shell` isn't installed. Screenshot a page: `"$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-mac/headless_shell | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
+- **The CLI** (`target/debug/mycylic`; `mycylic help` lists everything):
+  - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads the public RPC.
+  - `mycylic log`: versions, newest first.
+  - `mycylic view`: http://127.0.0.1:6929/, this Mac only. `--out graph.html` writes the page instead.
+  - `mycylic address`: the testnet address, `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. The key is in `~/.config/mycylic/testnet.key`.
+  - `mycylic publish [REF]`: puts the version on Base Sepolia. Add `--hash-only` for private or big graphs.
+  - `mycylic fetch TX`: rebuilds a version from the chain alone.
+  - `mycylic verify [REF]`: checks the recorded transactions.
+- **Test endpoints:** `--api URL` (Blockscout) and `--rpc URL` (JSON-RPC) point any command at a fake or another node. `MYCYLIC_CONFIG_DIR` moves the key's folder.
 
 ## What waits on the owner
 
 Ask for each one in a single step when you reach it, never earlier:
 
-- **Base Sepolia test ETH.** Print the testnet address. The owner gets test ETH from a faucet (most need a sign-in).
-- **A Blockscout API key**, only if the public endpoints refuse Mycylic.
+- **Base Sepolia test ETH** for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`, from a faucet (most need a sign-in). Asked on 21 Nov. A UNI publish needs at most 0.00005 ETH.
+- **How to read Base.** `mainnet.base.org` refuses `eth_getLogs` from this Mac's network address ("request limit reached", even on the first call, 21 Nov). The owner chooses between a free Blockscout API key and another public RPC passed with `--rpc`.
 - **Mainnet:** the owner's wallet and go, after M1.
 - **GitHub and a licence,** when the owner wants the repo off this Mac.
 - **The clinamenco.com product page** (`docs/products/mycylic/` in `~/Workspaces/Home/clinamen-site`), once M1 has something to show.

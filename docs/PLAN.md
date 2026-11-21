@@ -2,64 +2,106 @@
 
 **Goal:** name a token, see its holder and transfer graph, put that graph on a chain, and rebuild it from the chain alone.
 
+## Where M1 stands (2026-11-21)
+
+- **Built and tested:** every command below works. 50 unit and 12 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout and a strict fake node, and include the viewer driven headless at desktop and phone sizes.
+- **Live:** `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
+- **Publish against the real Base Sepolia node:** it ran as far as the balance check: chain id, nonce, fees, a gas estimate per chunk, and signing. It stopped there because the key holds no test ETH yet, and nothing was sent.
+- **Waits on the owner:**
+  - Test ETH for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. Once it's there, `publish` then `fetch` on Base Sepolia completes done-when 2.
+  - How Mycylic reads Base. `mainnet.base.org` refuses `eth_getLogs` from this network address ("request limit reached" from the first call), so `token base` gets the token's info and then stops with that message. The choices are a free Blockscout API key, or another public RPC via `--rpc`.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Fetches the token's info, its top holders, and its latest N transfers (default 500, paging with `next_page_params`). Builds the graph, saves a version and moves the ref. |
-| `mycylic log [<ref>]` | Lists versions, newest first: hash, parent, time, node and edge counts, and the on-chain transaction if there is one. |
-| `mycylic view [<ref>]` | Serves the viewer on localhost. `--out FILE.html` writes a self-contained page instead. |
-| `mycylic publish <ref> [--network base-sepolia] [--hash-only]` | Puts the version on-chain, then records the transaction hash. `--hash-only` sends only the hash and parent, for big or private graphs. |
-| `mycylic fetch <tx-hash> [--network base-sepolia]` | Rebuilds the version from chain data alone and checks its hash. |
-| `mycylic verify <ref>` | Checks that the version's recorded transaction carries its hash. |
-| `mycylic address` | Prints the testnet address, making the key on first run (`~/.config/mycylic/`, mode 0600). |
+| `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
+| `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, the parent, and each on-chain anchor with its explorer link. |
+| `mycylic view [<ref>] [--out FILE.html] [--port N]` | Serves the viewer on `127.0.0.1:6929`. Each load reads the ref again, so a new `token` run shows on reload, and `/v/<hash>` shows any version. `--out` writes one self-contained page instead. |
+| `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. |
+| `mycylic fetch <tx-hash> [--network base-sepolia] [--name REF]` | Rebuilds a version from chain data alone, checks its hash, and saves it. For a hash-only anchor, it confirms the hash when the store holds that version. |
+| `mycylic verify [<ref>]` | Re-reads every recorded anchor. Each must carry this version byte for byte, and every one of its transactions must have succeeded. |
+| `mycylic address` | Prints the testnet address, making the key on first use (`~/.config/mycylic/testnet.key`, mode 0600, folder 0700). |
+
+- A `<ref>` is a ref name, a full hash, or `0x` with at least six hex digits.
+- Without one, a command uses `HEAD`.
+- `--api URL` and `--rpc URL` point a command at another endpoint or a test fake.
 
 ## Graph format, version 1
 
-- **A version** is canonical JSON: `{"format":"mycylic/1","parent":HASH|null,"created":RFC3339-UTC,"source":{...},"nodes":[...],"edges":[...]}`.
-  - Keys are sorted and there's no whitespace.
-  - Nodes are sorted by `id`, and edges by `(from, to, kind)`.
+- **A version** is canonical JSON: `{"created","edges","format":"mycylic/1","nodes","parent","source"}`.
+  - The writer itself sorts keys by their bytes at every depth, so the order holds even if a crate turns on serde_json's `preserve_order`. There's no whitespace, and integers are the only numbers (floats are refused).
+  - Nodes are sorted by `id`, edges by `(from, to, kind)`, and tags within a node.
 - **A node:**
-  - `id`: chain-prefixed and lowercase, for example `eth:0xabc…`
+  - `id`: chain-prefixed and lower case, such as `eth:0x1f98…`
   - `kind`: `address`, `contract` or `token`
-  - `label`: the ENS name or explorer tag, else a short hash
-  - `balance`: a decimal string of base units
-  - `share`: basis points of supply
-  - `tags`
-- **An edge:** `from`, `to`, `kind` (`transfer`), `count`, `total` (a decimal string), and `first` and `last` (RFC 3339).
-- **The version hash** is keccak-256 of the canonical bytes, written as `0x`-hex. The same input must give the same hash: test that.
-- **Amounts** are always decimal strings of base units, never floats.
-- **Anything recorded after hashing** (the on-chain transaction, the ref name) lives beside the version, never inside it.
+  - `label`
+  - `tags`: sorted explorer tag slugs, plus `scam` and, on Base, `eip-7702`
+  - `balance` and `share` (basis points of supply, rounded down) appear only for holders, whose balances were fetched.
+- **Labels** are only what an explorer publishes: the ENS name, else the highest-ordinal `name` tag, else a verified contract's name, else a short checksummed hash such as `0x1f98…F984`. On Base, every label is a short hash.
+- **An edge** is `transfer` for each (from, to) pair, with `count`, `total` (a decimal string summed exactly), and `first` and `last` (RFC 3339, UTC, to the second).
+- **Zero-value transfers are left out**, since they move nothing and are the usual tool of address poisoning. Their count goes in `source.transfers.zero`.
+- **`source`** for a token: `kind: "token"`, `chain`, `api`, `token{address,name,symbol,decimals,supply}`, `holders{basis,count,total?}` and `transfers{count,zero,first_block,last_block}`.
+  - `holders.basis` is `top`, the explorer's ranking.
+  - On Base it's `seen`: the largest balances among the addresses in the fetched transfers.
+- **The version hash** is keccak-256 of the canonical bytes, as `0x`-hex. A test pins one hash and checks that shuffled input gives the same bytes.
+- **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. Beside it are `refs/<name>`, `HEAD` and `anchors/<hash>.json`, which hold what was learned after hashing.
 
 ## On-chain encoding
 
-- **Calldata layout:** the magic `MYCY` (4 bytes), then the format (1 byte), then flags (hash-only or full, chunk i of n), then the version hash (32 bytes), then the parent hash (32 bytes), then the payload: the canonical JSON, compressed only if a small crate earns its place.
-- **The transaction** is EIP-1559, from the testnet key to itself, with zero value. Split payloads into chunks of about 100 KB, below geth's 128 KB pool limit; check Base's own limit.
-- **`fetch`** reads transactions (`eth_getTransactionByHash`), checks the magic, reassembles the chunks and hashes again.
-- **Explorer links** for Base Sepolia go to `https://base-sepolia.blockscout.com/tx/<hash>`. Base Sepolia's chain id is 84532, and its public RPC is `https://sepolia.base.org`.
+| offset | bytes | field |
+|---|---|---|
+| 0 | 4 | `MYCY` |
+| 4 | 1 | format, `1` |
+| 5 | 1 | flags: bit 0 is hash-only. The other bits must be 0; bit 1 is kept for compression. |
+| 6 | 2 | chunk index i, big-endian, from 0 |
+| 8 | 2 | chunk count n |
+| 10 | 32 | version hash |
+| 42 | 32 | parent hash (zeros when there is none) |
+| 74 | 32·(n−1) | in the last chunk only: the hashes of the transactions before it |
+| … | … | payload: chunk i of the canonical JSON (nothing when hash-only) |
+
+- **Chunks:** at most 100,000 payload bytes each, and at most 40 of them. The largest calldata is 101,322 bytes, under the 128 KiB that geth's and reth's pools take.
+- **The head:** transaction hashes are known before sending, so the last chunk lists the others. A nonce is mined only after every nonce before it, so a mined head means every chunk is on the chain. `fetch` takes the head. Given a middle chunk, it says to use the head.
+- **Compression** isn't used. UNI with 500 transfers is 102 kB, two transactions, and costs at most 0.00005 test ETH. Add it only if graphs grow.
+- **The transactions:**
+  - EIP-1559, from the testnet key to itself, with zero value.
+  - The gas limit is 1.1 × the larger of `eth_estimateGas` and the intrinsic cost (EIP-7623's floor included), and must stay under Base's 2^24 cap per transaction (EIP-7825).
+  - The fees are 2 × base fee + tip.
+- **Guards:** nothing is signed unless the node reports chain id 84532. The key itself refuses to sign for any other chain, and `--network base` is refused as a mainnet.
+- **Links:** Base Sepolia's chain id is 84532, its RPC is `https://sepolia.base.org`, and transactions link to `https://base-sepolia.blockscout.com/tx/<hash>`.
 
 ## Viewer
 
-Reuse the markets-tree ways from the fluid-graph-navigation skill.
-
-- The force layout settles once, then stays put. Scroll pans, pinch zooms, and nodes can be dragged.
-- Node size follows share of supply, and edge width follows the total moved. Contracts and tagged exchanges are marked.
-- Clicking a node opens a side panel: address, label, balance, share, totals in and out, and an explorer link. Its neighbours light up, and the arrow keys walk its edges.
-- Back and forward work through the URL hash.
-- A badge says whether this version is on-chain, with a link to its transaction.
+- **Where:** `src/viewer.html` is one page with the data inlined. The JSON is escaped so no label can close its `<script>`.
+- **Layout:** a force layout, after d3-force: Barnes–Hut repulsion, link springs, a weak pull of holders toward the token (biggest closest) and collision. It settles once before the first paint and then stays put. Each node starts where its id hashes to, so versions look alike.
+- **Hands:** from the fluid-graph-navigation skill and markets-tree.
+  - A two-finger scroll pans 1:1, and a pinch or ⌘-scroll zooms about the pointer. A drag pans, and a flick glides.
+  - Double-click frames a node or zooms in. Dots are picked by distance (14 px) and can be dragged.
+  - Arrow keys step along the pick's transfers, and ⇧ with an arrow pans. `+`, `−` and `0` zoom and fit, Enter frames, Esc clears, `/` finds, and `?` shows the keys.
+- **History:** every pick is a history step (`#n=<id>`), so ⌘[ and ⌘] walk it, and a trail shows the last few. The camera, dragged dots and the trail survive a reload through `sessionStorage`.
+- **Marks:**
+  - Node area follows share of supply, and edge width the log of the total moved.
+  - Contracts are squares. Exchanges, the token and mint/burn addresses have their own marks, and accounts flagged as scams are dimmed.
+  - Transfers bend to their right with a middle arrow, so A→B and B→A stay apart.
+- **Panel:** for an account: balance, share, sent and received, the time seen, its counterparties, and an explorer link. With no pick, the overview: token facts, the largest holders, this version, its anchors and earlier versions. A badge says whether the version is on-chain.
 
 ## Tests
 
-- **Fakes:** Blockscout and JSON-RPC, each as a small axum router on a random port (the rust-stack skill).
-- **Format:** canonical JSON and hash stability.
-- **Transactions:** RLP and EIP-1559 signing, against published test vectors.
-- **Round trips:** chunking, and `publish` then `fetch` against the fake RPC giving the same hash.
+- **Unit:** canonical JSON and hash stability, RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
+- **Integration, one binary (`tests/it/`):**
+  - **Fake Blockscout:** real `next_page_params` shapes, and every User-Agent checked to be `mycylic/0.1`.
+  - **Fake node:** decodes every raw transaction and recovers its sender. It checks chain id, nonce, size, gas and funds, then mines it.
+  - **Round trips:** publish then fetch into an empty store gives the same hash (five chunks), and hash-only works.
+  - **Refusals:** a node claiming chain 8453, an empty key, and a node that lies about a chunk.
+  - **Token runs:** on both chains, including a node that refuses wide log ranges and an NFT.
+  - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes. The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors.
 
 ## Done when
 
-1. `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984` (UNI) builds a graph, and the viewer shows it, checked headless.
-2. On Base Sepolia, once the owner has funded the address, `publish` and then `fetch` give the same hash.
-3. `cargo fmt --check`, clippy with `-D warnings`, and the tests are clean. `THIRD_PARTY.md` lists every crate and source.
+1. ✅ `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984` (UNI) builds a graph, and the viewer shows it, checked headless.
+2. ⏳ On Base Sepolia, once the owner has funded the address, `publish` and then `fetch` give the same hash. Proven against the fake node, and run against the real node up to the balance check.
+3. ✅ `cargo fmt --check`, clippy with `-D warnings`, and the tests are clean. `THIRD_PARTY.md` lists every crate and source.
 
 ## After M1
 
@@ -71,7 +113,12 @@ Reuse the markets-tree ways from the fluid-graph-navigation skill.
 
 ## Data notes (checked 2026-11-21)
 
-- **Ethereum:** `https://eth.blockscout.com/api/v2/tokens/<address>/holders` and `/transfers` answer with no key, 50 items a page, with `next_page_params` for the next page.
-  - Items carry `address.hash`, `ens_domain_name`, `is_contract`, `is_scam` and `metadata.tags`.
-  - Transfers carry `from`, `to`, `total.value` with `decimals`, `timestamp`, `block_number`, `log_index` and `transaction_hash`.
-- **Base:** `base.blockscout.com` refused plain clients with a bot check, so use the RPC fallback or a key. The public RPC `https://mainnet.base.org` answered `eth_blockNumber`, but limited `eth_getLogs`.
+- **Ethereum:** `https://eth.blockscout.com/api/v2/tokens/<address>`, `/holders` and `/transfers` answer with no key, 50 items a page, with `next_page_params`.
+  - The cursor is `{value, address_hash}` for holders and `{block_number, index}` for transfers.
+  - Items carry `address.hash`, `ens_domain_name`, `is_contract`, `is_scam`, `name` and `metadata.tags`, each tag with `tagType` (`name`, `generic`, `protocol`, `note`), `name`, `slug` and `ordinal`.
+  - Transfers carry `from`, `to`, `total.value`, `timestamp`, `block_number`, `log_index` and `transaction_hash`.
+  - Twelve paced requests for UNI took 39 s.
+- **Base:**
+  - `base.blockscout.com` refuses plain clients with a bot check.
+  - `mainnet.base.org` answers `eth_chainId`, `eth_blockNumber`, batches and `eth_call`. Its `eth_getLogs` answered 429 `-32011 request limit reached` with `x-ratelimit-limit: 5;w=1` and `remaining: 0` on the very first call, and kept doing so. The budget looks shared by everyone on this network address.
+- **Base Sepolia:** a UNI publish (two transactions) was estimated at no more than 0.00005055 ETH.
