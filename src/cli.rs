@@ -7,12 +7,15 @@ use std::process::ExitCode;
 
 use std::time::Duration;
 
+use crate::baserpc;
+use crate::blockscout::{self, Blockscout};
 use crate::chain;
-use crate::graph::Version;
+use crate::eth::Address;
+use crate::graph::{self, Version};
 use crate::key::TestnetKey;
 use crate::network::{BASE_SEPOLIA, Network};
 use crate::rpc::Rpc;
-use crate::store::{Anchor, Store};
+use crate::store::{self, Anchor, Store};
 use crate::{Context, Error, Result, bail, time};
 
 pub const USAGE: &str = "\
@@ -96,6 +99,7 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
         return Ok(());
     };
     match cmd.as_str() {
+        "token" => token(rest, env, out).await,
         "log" => log(rest, env, out),
         "address" => address(rest, env, out),
         "publish" => publish(rest, env, out).await,
@@ -169,6 +173,17 @@ impl Flags {
         self.on.contains(name)
     }
 
+    /// A whole number in `lo..=hi`, or the default.
+    pub fn count(&self, name: &str, default: u64, lo: u64, hi: u64) -> Result<u64> {
+        let Some(v) = self.val(name) else {
+            return Ok(default);
+        };
+        match v.parse::<u64>() {
+            Ok(n) if (lo..=hi).contains(&n) => Ok(n),
+            _ => bail!("--{name} takes a whole number from {lo} to {hi}, not {v:?}"),
+        }
+    }
+
     /// At most `n` positional arguments.
     pub fn at_most(&self, n: usize) -> Result<()> {
         if self.pos.len() > n {
@@ -176,6 +191,65 @@ impl Flags {
         }
         Ok(())
     }
+}
+
+// ---------- token ----------
+
+async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["transfers", "holders", "name", "api", "rpc"], &[])?;
+    let [chain, address] = f.pos.as_slice() else {
+        bail!("token takes a chain (eth or base) and a token address\n\n{USAGE}");
+    };
+    let chain = graph::Chain::parse(chain)?;
+    let address = Address::parse(address)?;
+    let transfers = f.count("transfers", 500, 1, 10_000)? as usize;
+    let holders = f.count("holders", 50, 0, 1_000)? as usize;
+    if let Some(name) = f.val("name") {
+        store::check_ref_name(name)?;
+    }
+    let data = match chain {
+        graph::Chain::Eth => {
+            if f.val("rpc").is_some() {
+                bail!("--rpc is for base; Ethereum data comes from Blockscout (--api)");
+            }
+            let api = Blockscout::new(f.val("api").unwrap_or(blockscout::ETH))?;
+            api.fetch(chain, address, holders, transfers).await?
+        }
+        graph::Chain::Base => {
+            if f.val("api").is_some() {
+                bail!("--api is for eth; Base data comes from its RPC (--rpc)");
+            }
+            let rpc = Rpc::new(
+                f.val("rpc").unwrap_or(baserpc::BASE_RPC),
+                Duration::from_millis(250),
+            )?;
+            baserpc::fetch(&rpc, address, holders, transfers).await?
+        }
+    };
+    let store = env.store();
+    let name = match f.val("name") {
+        Some(n) => n.to_string(),
+        None => store::default_ref(chain.prefix(), &data.token.symbol, &address.lower()),
+    };
+    let parent = store.get_ref(&name)?;
+    let v = graph::token_graph(&data, parent.clone(), time::now_rfc3339())?;
+    let hash = store.put(&v)?;
+    store.set_ref(&name, &hash)?;
+    store.set_head(&name)?;
+    writeln!(
+        out,
+        "{} · {} nodes · {} edges",
+        describe(&v),
+        v.nodes.len(),
+        v.edges.len()
+    )?;
+    let after = parent
+        .map(|p| format!(", after {}", &p[..10]))
+        .unwrap_or_default();
+    writeln!(out, "version {hash} ({name}{after})")?;
+    writeln!(out, "  see it: mycylic view {name}")?;
+    writeln!(out, "  put it on-chain: mycylic publish {name}")?;
+    Ok(())
 }
 
 // ---------- address ----------

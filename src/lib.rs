@@ -1,6 +1,8 @@
 //! Mycylic: graphs you make, traverse and see, with every version on a blockchain.
 
 pub mod anchor;
+pub mod baserpc;
+pub mod blockscout;
 pub mod canon;
 pub mod chain;
 pub mod cli;
