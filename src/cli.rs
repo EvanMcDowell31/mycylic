@@ -6,7 +6,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crate::graph::Version;
-use crate::network::Network;
+use crate::key::TestnetKey;
+use crate::network::{BASE_SEPOLIA, Network};
 use crate::store::Store;
 use crate::{Context, Error, Result, bail};
 
@@ -92,6 +93,7 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     };
     match cmd.as_str() {
         "log" => log(rest, env, out),
+        "address" => address(rest, env, out),
         "help" | "-h" | "--help" => Ok(out.write_all(USAGE.as_bytes())?),
         "version" | "-V" | "--version" => {
             Ok(writeln!(out, "mycylic {}", env!("CARGO_PKG_VERSION"))?)
@@ -159,6 +161,24 @@ impl Flags {
         }
         Ok(())
     }
+}
+
+// ---------- address ----------
+
+fn address(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &[], &[])?;
+    f.at_most(0)?;
+    let (key, made) = TestnetKey::load_or_create(&env.config_dir)?;
+    if made {
+        eprintln!(
+            "made a new testnet key in {} (mode 0600); it signs for base-sepolia only",
+            TestnetKey::path(&env.config_dir).display()
+        );
+    }
+    let a = key.address();
+    writeln!(out, "{a}")?;
+    eprintln!("on base-sepolia: {}/address/{a}", BASE_SEPOLIA.explorer);
+    Ok(())
 }
 
 // ---------- log ----------
