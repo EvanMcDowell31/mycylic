@@ -13,7 +13,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 
 ## Decisions (2026-11-21)
 
-- **"Blockchain native" means graphs live on-chain.** The owner chose this over "read chains, anchor later". Every graph version is content-addressed (keccak-256 of its canonical JSON) and hash-linked to its parent, like a git commit. Public graphs go on-chain whole. Private graphs go on only as hashes.
+- **"Blockchain native" means graphs live on-chain.** The owner chose this over "read chains, anchor later". Every graph version is content-addressed (SHA-512 of its canonical JSON) and hash-linked to its parent, like a git commit. Public graphs go on-chain whole. Private graphs go on only as hashes.
 - **Base Sepolia, the test network, from day one.** Mainnet writes (Base) wait for the owner's own wallet and their explicit go.
 - **Public data, fetched honestly.**
   - **Ethereum:** use Blockscout's API v2. `https://eth.blockscout.com/api/v2/...` answers with no key. Identify as `mycylic/0.1`.
@@ -24,6 +24,14 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
     - `base.llamarpc.com` answered 525.
     - `base.meowrpc.com` has no `eth_getLogs`.
     - `base-mainnet.public.blastapi.io` answered 400.
+- **Security and privacy to the maximum (owner, 21 Nov):** "absolutely max the security and privacy of the user - like post quantum hashing and encryption on vaults just the whole nine yards". The bar is NSA CNSA 2.0 (the post-quantum-crypto skill).
+  - **Hashing:** versions are named by SHA-512 (graph format `mycylic/2`, calldata format 2, 64-byte fields). keccak-256 stays only where Ethereum requires it: addresses and transaction hashes.
+  - **Vaults for private graphs (M3, M4):** AES-256-GCM with a random 96-bit nonce per record, under a data key wrapped by a key in the macOS Keychain, with Argon2id from a passphrase as the fallback.
+  - **Sharing:** hybrid X25519 + ML-KEM-1024 into HKDF-SHA-512.
+  - **Signatures:** ML-DSA-87 with a per-install key never tied to a person.
+  - **Libraries:** prefer libcrux (formally verified). RustCrypto `ml-dsa` had CVE-2026-24850. Neither is audited, so pin versions and check advisories. The full plan is in `docs/PLAN.md`.
+- **Local and anonymous by default.** Mycylic's local uses are "not for collecting identity", "local and anonymous by default", and Mycylic "will never collect any data on any users". The token graphs are "a separate thing all together": public chain data about public addresses.
+- **Anchoring an outside hash** (`mycylic anchor`, planned) is opt-in and hash-only. Its first user is Irie's sidebar chain (Irie's `docs/proposals/local-chain.md`).
 - **Rust**, per the owner's rule for everything new (the rust-stack skill).
 - **Licence: not decided yet.** Canopy uses FSL-1.1-ALv2. Ask when the repo first goes to GitHub.
 
@@ -31,6 +39,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 
 - **Public chains are public forever.** Full graph data goes on-chain only when all of it is already public, such as token holders and transfers. Notes, markets and anything private get hash-only anchors, and only on the owner's word.
 - **No identity enrichment.** Never link a wallet to a real person beyond what the chain publishes, such as ENS names and explorer tags. No doxxing.
+- **Never collect anything about users.** No telemetry. No names, emails, account ids, host names or serials in a version. Nothing leaves the Mac unless the person runs a command that sends it, and servers listen on 127.0.0.1 only.
 - **Keys stay out of the repo.** The testnet key lives in `~/.config/mycylic/` (mode 0600) and is never printed. Mycylic never asks for or stores a seed phrase. Mainnet signing comes later, through a wallet the owner controls.
 - **Testnet only.** Never send a mainnet transaction or spend real money.
 - **Record your sources.** Every crate and every public source that shaped the code goes in `THIRD_PARTY.md`: name, URL, licence, and what it's used for.
@@ -45,7 +54,8 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - `tokio` and `axum` for the local viewer server
   - `reqwest` with rustls (see the rust-stack gotchas)
   - `serde` and `serde_json`
-  - `sha3` for keccak-256
+  - `sha2` for SHA-512, which names versions
+  - `sha3` for keccak-256, where Ethereum requires it
   - `k256` for secp256k1 signing
   - `hex`
   - `getrandom` for the testnet key

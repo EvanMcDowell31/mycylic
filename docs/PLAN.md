@@ -7,6 +7,7 @@
 - **Built and tested:** every command below works. 50 unit and 12 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout and a strict fake node, and include the viewer driven headless at desktop and phone sizes.
 - **Live:**
   - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
+  - **The repo's own store:** UNI is in `.mycylic/` (gitignored) as `eth-uni`, regraphed after the switch to SHA-512 names: `0xae8d62af…aaa7f43a`, 236 nodes, 264 edges.
   - `mycylic token base 0x9401…8631` graphed AERO from PublicNode (100 transfers: 46 nodes, 50 edges) in 8 s.
 - **Publish against the real Base Sepolia node:** it ran as far as the balance check: chain id, nonce, fees, a gas estimate per chunk, and signing. It stopped there because the key holds no test ETH yet, and nothing was sent.
 - **Waits on the owner:**
@@ -29,9 +30,9 @@
 - Without one, a command uses `HEAD`.
 - `--api URL` and `--rpc URL` point a command at another endpoint or a test fake.
 
-## Graph format, version 1
+## Graph format, version 2
 
-- **A version** is canonical JSON: `{"created","edges","format":"mycylic/1","nodes","parent","source"}`.
+- **A version** is canonical JSON: `{"created","edges","format":"mycylic/2","nodes","parent","source"}`.
   - The writer itself sorts keys by their bytes at every depth, so the order holds even if a crate turns on serde_json's `preserve_order`. There's no whitespace, and integers are the only numbers (floats are refused).
   - Nodes are sorted by `id`, edges by `(from, to, kind)`, and tags within a node.
 - **A node:**
@@ -46,24 +47,24 @@
 - **`source`** for a token: `kind: "token"`, `chain`, `api`, `token{address,name,symbol,decimals,supply}`, `holders{basis,count,total?}` and `transfers{count,zero,first_block,last_block}`.
   - `holders.basis` is `top`, the explorer's ranking.
   - On Base it's `seen`: the largest balances among the addresses in the fetched transfers.
-- **The version hash** is keccak-256 of the canonical bytes, as `0x`-hex. A test pins one hash and checks that shuffled input gives the same bytes.
+- **The version hash** is SHA-512 of the canonical bytes, as `0x` and 128 hex digits (CNSA 2.0; checked against FIPS 180-2's vectors). A test pins one hash and checks that shuffled input gives the same bytes. Version 1 named versions by keccak-256. It was never published, and stores of it are no longer read.
 - **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. Beside it are `refs/<name>`, `HEAD` and `anchors/<hash>.json`, which hold what was learned after hashing.
 
-## On-chain encoding
+## On-chain encoding, format 2
 
 | offset | bytes | field |
 |---|---|---|
 | 0 | 4 | `MYCY` |
-| 4 | 1 | format, `1` |
-| 5 | 1 | flags: bit 0 is hash-only. The other bits must be 0; bit 1 is kept for compression. |
+| 4 | 1 | format, `2` |
+| 5 | 1 | flags: bit 0 is hash-only. Bit 1 is kept for outside anchors (see below) and bit 2 for compression; the rest must be 0. |
 | 6 | 2 | chunk index i, big-endian, from 0 |
 | 8 | 2 | chunk count n |
-| 10 | 32 | version hash |
-| 42 | 32 | parent hash (zeros when there is none) |
-| 74 | 32·(n−1) | in the last chunk only: the hashes of the transactions before it |
+| 10 | 64 | version hash, SHA-512 |
+| 74 | 64 | parent hash (zeros when there is none) |
+| 138 | 32·(n−1) | in the last chunk only: the hashes of the transactions before it (keccak-256, as Ethereum names transactions) |
 | … | … | payload: chunk i of the canonical JSON (nothing when hash-only) |
 
-- **Chunks:** at most 100,000 payload bytes each, and at most 40 of them. The largest calldata is 101,322 bytes, under the 128 KiB that geth's and reth's pools take.
+- **Chunks:** at most 100,000 payload bytes each, and at most 40 of them. The largest calldata is 101,386 bytes, under the 128 KiB that geth's and reth's pools take.
 - **The head:** transaction hashes are known before sending, so the last chunk lists the others. A nonce is mined only after every nonce before it, so a mined head means every chunk is on the chain. `fetch` takes the head. Given a middle chunk, it says to use the head.
 - **Compression** isn't used. UNI with 500 transfers is 102 kB, two transactions, and costs at most 0.00005 test ETH. Add it only if graphs grow.
 - **The transactions:**
@@ -90,7 +91,7 @@
 
 ## Tests
 
-- **Unit:** canonical JSON and hash stability, RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
+- **Unit:** canonical JSON and hash stability, SHA-512 (FIPS 180-2's examples), RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
 - **Integration, one binary (`tests/it/`):**
   - **Fake Blockscout:** real `next_page_params` shapes, and every User-Agent checked to be `mycylic/0.1`.
   - **Fake node:** decodes every raw transaction and recovers its sender. It checks chain id, nonce, size, gas and funds, then mines it.
@@ -108,10 +109,53 @@
 ## After M1
 
 - **M2:** Base mainnet, on the owner's wallet and go.
-- **M3:** an Obsidian vault as a graph. It's private, so it gets hash-only anchors.
-- **M4:** the markets-tree graph in Mycylic. Also private, so hash-only anchors.
+- **M3:** an Obsidian vault as a graph. It's private: kept in an encrypted vault (below), with hash-only anchors.
+- **M4:** the markets-tree graph in Mycylic. Also private, in a vault, with hash-only anchors.
+- **Later, opt-in:** `mycylic anchor` for an outside hash (below).
 - **M5:** version control.
 - **Alongside:** the clinamenco.com product page.
+
+## Security and privacy (owner, 21 Nov 2026)
+
+The owner asked to "absolutely max the security and privacy of the user - like post quantum hashing and encryption on vaults just the whole nine yards". The bar is the NSA's CNSA 2.0, the strictest public suite (see the post-quantum-crypto skill).
+
+- **Never for identity, never collecting data.** Mycylic's local uses are "not for collecting identity", "local and anonymous by default", and Mycylic "will never collect any data on any users".
+  - A version holds no person's name, email, account id, host name or machine serial.
+  - There is no telemetry, now or later.
+  - Nothing leaves the Mac unless the person runs a command that sends it, and the viewer listens on 127.0.0.1 only.
+- **The token graphs are a separate thing.** They are graphs of public chain data about public addresses. The rule for them is still: no identity enrichment beyond what the chain and its explorers publish.
+- **Hashing:** SHA-512 names every version (done, format 2 above).
+- **Chains aren't quantum-safe.** Base's accounts and transactions are signed with secp256k1, which a quantum computer would break. So an anchor proves only that a hash existed at a time. It carries no secret, and private graphs only ever anchor hashes.
+
+## Vaults for private graphs (M3 and M4, planned)
+
+- **At rest:** AES-256-GCM.
+  - A fresh random 96-bit nonce per record, under a per-vault data key. Rotate it well before 2^32 records.
+  - Objects are stored encrypted and named by the SHA-512 of their plaintext, so the chain of versions works as it does now.
+- **The data key** is wrapped by a key-encryption key in the macOS Keychain.
+  - Where there's no Keychain, the key comes from a passphrase through Argon2id (RFC 9106).
+  - No key ever sits beside the data in plain.
+- **Sharing or syncing between devices:**
+  - Hybrid X25519 + ML-KEM-1024, both shared secrets through HKDF-SHA-512 into AES-256-GCM, so a copy recorded today can't be opened later.
+  - X-Wing in Apple's CryptoKit needs macOS 26, and this Mac runs 14.1.
+- **Signatures:** ML-DSA-87 over each version, with a random per-install key never tied to a person.
+- **Libraries (Rust):**
+  - **libcrux (Cryspen):** prefer it. Its ML-KEM and ML-DSA are formally verified (hax, F*).
+  - **RustCrypto `ml-dsa`:** had CVE-2026-24850 (accepted repeated hint indices), fixed in 0.1.0-rc.4.
+  - **Neither** is independently audited. Pin versions and check advisories before each bump.
+  - **AES-GCM:** RustCrypto `aes-gcm`, already the owner's pick in the rust-stack skill.
+  - **Avoid aws-lc-rs:** it pulls cmake.
+- **Open:**
+  - Which crate reaches the Keychain from Rust: `security-framework`, or the `security` command.
+  - Whether a hash-only anchor of a private graph should commit to SHA-512(salt ‖ version hash), with a random salt kept in the vault. A private graph built from public sources, as markets-tree is, can be guessed. Its bare hash would confirm a right guess, and a salted commitment wouldn't.
+
+## `mycylic anchor`: an outside hash, opt-in (planned)
+
+- **What:** `mycylic anchor <0x and 128 hex digits> [--network base-sepolia]`. It puts another tool's 64-byte hash on-chain, hash-only.
+  - It uses the format 2 calldata with flags bit 0 (hash-only) and bit 1 (outside). There's no parent and no graph.
+  - It records the anchor beside the hash in `.mycylic/anchors/outside/`. `fetch` then reports "anchors an outside hash" and stores nothing.
+- **First user:** Irie's sidebar chain. In Irie's proposal (`docs/proposals/local-chain.md`, commit 19b733a in the Irie repo), Irie keeps its sidebar, groups and spaces as a local SHA-512 chain in an AES-256-GCM vault. With `chain.anchor` turned on (off by default), it hands its head (`irie ctl chain head`) to an anchoring tool. Irie never signs a transaction and holds no keys or funds.
+- **Opt-in:** nothing is anchored unless the person runs the command or turns anchoring on. Only the hash goes out.
 
 ## Data notes (checked 2026-11-21)
 
