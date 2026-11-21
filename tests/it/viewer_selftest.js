@@ -30,7 +30,14 @@
     check("the graph is drawn", colours.size > 6, colours.size);
     check("labels are drawn on the overview", m.labels() >= 5, m.labels());
     check("the trail stays out of sight with one place in it", document.getElementById("trail").hidden);
-    check("the badge says it is not on-chain yet", document.getElementById("badge").textContent === "Not on-chain yet");
+    const badge = document.getElementById("badge"), anchor = (data.anchors || [])[0];
+    if (anchor) {
+      check("the badge says where it is on-chain", badge.textContent === "On-chain · " + anchor.network, badge.textContent);
+      check("…and links to its transaction", badge.href === anchor.url && /\/tx\/0x[0-9a-f]{64}$/.test(anchor.url), [badge.href, anchor.url]);
+      check("the overview lists the anchor", document.getElementById("details").textContent.includes(anchor.network + " · " + anchor.mode));
+    } else {
+      check("the badge says it is not on-chain yet", badge.textContent === "Not on-chain yet" && !badge.hasAttribute("href"), badge.textContent);
+    }
 
     // A click picks the account under it, by distance.
     const big = m.nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share)[0];

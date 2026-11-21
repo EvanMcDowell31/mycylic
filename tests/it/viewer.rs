@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::common::{Dirs, put_synthetic, run};
+use crate::fake_rpc::{self, Chain};
 
 /// Forces reduced motion before the page's own script runs, so every camera move is instant.
 const BEFORE: &str = r#"(function () {
@@ -97,14 +98,25 @@ async fn the_viewer_works_headless() {
     };
     let d = Dirs::new("view-headless");
     let hash = put_synthetic(&d, "eth-syn", 300, 160);
+    let with_tests = |page: String| {
+        page.replacen("<head>", &format!("<head><script>{BEFORE}</script>"), 1)
+            .replacen("</body>", &format!("<script>{SELFTEST}</script></body>"), 1)
+    };
+    // The desktop run sees a version that isn't on-chain; the phone run sees it after a publish.
+    let local = d.env.cwd.join("local.html");
     let page = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
-    let page = page
-        .replacen("<head>", &format!("<head><script>{BEFORE}</script>"), 1)
-        .replacen("</body>", &format!("<script>{SELFTEST}</script></body>"), 1);
-    let file = d.env.cwd.join("viewer.html");
-    std::fs::write(&file, page).unwrap();
+    std::fs::write(&local, with_tests(page)).unwrap();
+    let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
+    run(&d, &["address"]).await.unwrap();
+    run(&d, &["publish", "--rpc", &url]).await.unwrap();
+    let published = d.env.cwd.join("published.html");
+    let page = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
+    std::fs::write(&published, with_tests(page)).unwrap();
     let mut failed = 0;
-    for (size, profile) in [("1280,800", "desktop"), ("390,844", "phone")] {
+    for (size, profile, file) in [
+        ("1280,800", "desktop", &local),
+        ("390,844", "phone", &published),
+    ] {
         let mut cmd = tokio::process::Command::new(&shell);
         cmd.args([
             "--headless",
