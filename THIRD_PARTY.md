@@ -24,6 +24,9 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | Name | URL | Licence | Used for |
 |---|---|---|---|
 | Blockscout API v2 | https://eth.blockscout.com/api-docs | Public API | Token info, holders and transfers on Ethereum (read-only) |
+| PublicNode (Allnodes), Base RPC | https://base-rpc.publicnode.com | Public API, free, no key | Base Transfer logs, balances, code and block times (read-only); tried first |
+| 1RPC (Automata), Base RPC | https://1rpc.io/base | Public API, free, no key | The same, when PublicNode doesn't answer |
+| Base Sepolia public RPC | https://sepolia.base.org | Public API | Publishing, fetching and verifying on the test network |
 | EIP-55, mixed-case checksum addresses | https://eips.ethereum.org/EIPS/eip-55 | CC0 | The checksum and its test vectors |
 | EIP-155, replay protection | https://eips.ethereum.org/EIPS/eip-155 | CC0 | Its worked example tests RLP, keccak and RFC 6979 signing (`tx.rs`) |
 | EIP-1559 and EIP-2718, typed fee-market transactions | https://eips.ethereum.org/EIPS/eip-1559 | CC0 | The transaction Mycylic signs: `0x02 ‖ rlp([...])` |

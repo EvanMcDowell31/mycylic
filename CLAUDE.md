@@ -15,7 +15,15 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 
 - **"Blockchain native" means graphs live on-chain.** The owner chose this over "read chains, anchor later". Every graph version is content-addressed (keccak-256 of its canonical JSON) and hash-linked to its parent, like a git commit. Public graphs go on-chain whole. Private graphs go on only as hashes.
 - **Base Sepolia, the test network, from day one.** Mainnet writes (Base) wait for the owner's own wallet and their explicit go.
-- **Public data, fetched honestly.** Use Blockscout's API v2: `https://eth.blockscout.com/api/v2/...` answers with no key. Identify as `mycylic/0.1`. `base.blockscout.com` sits behind a bot check that refuses plain clients. Don't disguise Mycylic to get past it. Use Base's public RPC instead (`eth_getLogs` on Transfer events, small block ranges, paced; `https://mainnet.base.org` answers "request limit reached" when pushed). Or ask the owner for a free Blockscout API key.
+- **Public data, fetched honestly.**
+  - **Ethereum:** use Blockscout's API v2. `https://eth.blockscout.com/api/v2/...` answers with no key. Identify as `mycylic/0.1`.
+  - **Base:** `base.blockscout.com` sits behind a bot check that refuses plain clients. Don't disguise Mycylic to get past it. Read the chain instead (`eth_getLogs` on Transfer events, small block ranges, paced), through free public RPCs with no key.
+  - **The Base endpoints (owner, 21 Nov, from the concept session's measurements):** `https://base-rpc.publicnode.com` first, then `https://1rpc.io/base`. These others failed when tried:
+    - `mainnet.base.org` refuses `eth_getLogs` from this Mac ("request limit reached").
+    - `base.drpc.org` returned fewer logs for the same blocks, so it may truncate.
+    - `base.llamarpc.com` answered 525.
+    - `base.meowrpc.com` has no `eth_getLogs`.
+    - `base-mainnet.public.blastapi.io` answered 400.
 - **Rust**, per the owner's rule for everything new (the rust-stack skill).
 - **Licence: not decided yet.** Canopy uses FSL-1.1-ALv2. Ask when the repo first goes to GitHub.
 
@@ -53,7 +61,7 @@ Start with `export PATH="$HOME/.cargo/bin:$PATH"`.
 - **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`). All integration tests share one binary, `tests/it/`.
 - **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844 and skips when `headless_shell` isn't installed. Screenshot a page: `"$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-mac/headless_shell | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
 - **The CLI** (`target/debug/mycylic`; `mycylic help` lists everything):
-  - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads the public RPC.
+  - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads PublicNode, then 1RPC.
   - `mycylic log`: versions, newest first.
   - `mycylic view`: http://127.0.0.1:6929/, this Mac only. `--out graph.html` writes the page instead.
   - `mycylic address`: the testnet address, `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. The key is in `~/.config/mycylic/testnet.key`.
@@ -67,7 +75,6 @@ Start with `export PATH="$HOME/.cargo/bin:$PATH"`.
 Ask for each one in a single step when you reach it, never earlier:
 
 - **Base Sepolia test ETH** for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`, from a faucet (most need a sign-in). Asked on 21 Nov. A UNI publish needs at most 0.00005 ETH.
-- **How to read Base.** `mainnet.base.org` refuses `eth_getLogs` from this Mac's network address ("request limit reached", even on the first call, 21 Nov). The owner chooses between a free Blockscout API key and another public RPC passed with `--rpc`.
 - **Mainnet:** the owner's wallet and go, after M1.
 - **GitHub and a licence,** when the owner wants the repo off this Mac.
 - **The clinamenco.com product page** (`docs/products/mycylic/` in `~/Workspaces/Home/clinamen-site`), once M1 has something to show.

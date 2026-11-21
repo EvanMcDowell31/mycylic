@@ -5,17 +5,19 @@
 ## Where M1 stands (2026-11-21)
 
 - **Built and tested:** every command below works. 50 unit and 12 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout and a strict fake node, and include the viewer driven headless at desktop and phone sizes.
-- **Live:** `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
+- **Live:**
+  - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
+  - `mycylic token base 0x9401…8631` graphed AERO from PublicNode (100 transfers: 46 nodes, 50 edges) in 8 s.
 - **Publish against the real Base Sepolia node:** it ran as far as the balance check: chain id, nonce, fees, a gas estimate per chunk, and signing. It stopped there because the key holds no test ETH yet, and nothing was sent.
 - **Waits on the owner:**
   - Test ETH for `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. Once it's there, `publish` then `fetch` on Base Sepolia completes done-when 2.
-  - How Mycylic reads Base. `mainnet.base.org` refuses `eth_getLogs` from this network address ("request limit reached" from the first call), so `token base` gets the token's info and then stops with that message. The choices are a free Blockscout API key, or another public RPC via `--rpc`.
+
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
+| `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Ethereum comes from Blockscout; Base from PublicNode, then 1RPC. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
 | `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, the parent, and each on-chain anchor with its explorer link. |
 | `mycylic view [<ref>] [--out FILE.html] [--port N]` | Serves the viewer on `127.0.0.1:6929`. Each load reads the ref again, so a new `token` run shows on reload, and `/v/<hash>` shows any version. `--out` writes one self-contained page instead. |
 | `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. |
@@ -120,5 +122,18 @@
   - Twelve paced requests for UNI took 39 s.
 - **Base:**
   - `base.blockscout.com` refuses plain clients with a bot check.
-  - `mainnet.base.org` answers `eth_chainId`, `eth_blockNumber`, batches and `eth_call`. Its `eth_getLogs` answered 429 `-32011 request limit reached` with `x-ratelimit-limit: 5;w=1` and `remaining: 0` on the very first call, and kept doing so. The budget looks shared by everyone on this network address.
+  - `eth_getLogs` endpoints, measured by the concept session on USDC over 21 blocks with `mycylic/0.1`:
+
+    | Endpoint | Result |
+    |---|---|
+    | `base-rpc.publicnode.com` | OK, 505 logs in 1.0 s. The default. |
+    | `1rpc.io/base` | OK, 514 logs. The fallback. |
+    | `base.drpc.org` | 183 logs, so it may truncate |
+    | `mainnet.base.org` | 429, "request limit reached" |
+    | `base.llamarpc.com` | 525 |
+    | `base.meowrpc.com` | no `eth_getLogs` |
+    | `base-mainnet.public.blastapi.io` | 400 |
+
+  - `mainnet.base.org` answered `eth_getLogs` with `x-ratelimit-limit: 5;w=1` and `remaining: 0` from the very first call, and kept doing so. The budget looks shared by everyone on this network address.
+  - **The client:** every endpoint must report chain 8453 before it is used. A busy one gets three tries, about 7 s, before the next is asked. `source.api` names the endpoints that answered.
 - **Base Sepolia:** a UNI publish (two transactions) was estimated at no more than 0.00005055 ETH.
