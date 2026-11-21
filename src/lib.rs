@@ -19,5 +19,6 @@ pub mod store;
 pub mod time;
 pub mod tx;
 pub mod view;
+pub mod zen;
 
 pub use error::{Context, Error, Result};
