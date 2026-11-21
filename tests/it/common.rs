@@ -29,6 +29,8 @@ impl Dirs {
             env: Env {
                 cwd,
                 config_dir: root.join("config"),
+                // Never the real Irie: a test that needs one sets a fake.
+                irie: None,
             },
             root,
         }

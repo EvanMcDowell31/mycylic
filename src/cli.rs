@@ -1,9 +1,9 @@
 //! The `mycylic` command line: flags parsed by hand, one function per command.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Write;
-use std::path::PathBuf;
-use std::process::ExitCode;
+use std::io::{IsTerminal, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{ExitCode, Stdio};
 
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use crate::network::{BASE_SEPOLIA, Network};
 use crate::rpc::Rpc;
 use crate::store::{self, Anchor, Store};
 use crate::view as viewer;
+use crate::zen::{self, Since};
 use crate::{Context, Error, Result, bail, time};
 
 pub const USAGE: &str = "\
@@ -25,6 +26,9 @@ mycylic: graphs you make, traverse and see, with every version on a blockchain
 usage:
   mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]
       Graph a token's holders and transfers (chain: eth or base) and save a version.
+  mycylic import irie-zen [- | FILE] [--name REF]
+      Graph Irie's zen from `irie ctl zen export` (or an export on stdin, or in a file), checking
+      every version's SHA-512 and parent. It stays on this Mac: a zen is private.
   mycylic log [<ref>]
       List versions, newest first, with where each went on-chain.
   mycylic view [<ref>] [--out FILE.html] [--port N]
@@ -42,10 +46,12 @@ A <ref> is a ref name, a version hash, or the start of one (0x and six or more h
 For tests and other endpoints: --api URL (token), --rpc URL (token on base, publish, fetch, verify).
 ";
 
-/// Where a run reads and writes: the working directory (for `.mycylic/`) and the key's folder.
+/// Where a run reads and writes: the working directory (for `.mycylic/`) and the key's folder,
+/// and the Irie command that `import irie-zen` runs.
 pub struct Env {
     pub cwd: PathBuf,
     pub config_dir: PathBuf,
+    pub irie: Option<PathBuf>,
 }
 
 impl Env {
@@ -61,12 +67,40 @@ impl Env {
                 ),
             },
         };
-        Ok(Env { cwd, config_dir })
+        Ok(Env {
+            cwd,
+            config_dir,
+            irie: find_irie(),
+        })
     }
 
     pub fn store(&self) -> Store {
         Store::at(&self.cwd)
     }
+}
+
+/// Irie's command: `IRIE_BIN` (set in Irie's own sessions), else `irie` on the PATH, else where
+/// Irie installs itself, `~/.local/share/irie/bin/irie`.
+fn find_irie() -> Option<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let runnable = |p: &Path| {
+        p.metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    if let Some(bin) = std::env::var_os("IRIE_BIN").filter(|b| !b.is_empty()) {
+        return Some(PathBuf::from(bin));
+    }
+    if let Some(path) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path) {
+            let p = dir.join("irie");
+            if runnable(&p) {
+                return Some(p);
+            }
+        }
+    }
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let p = home.join(".local/share/irie/bin/irie");
+    runnable(&p).then_some(p)
 }
 
 pub fn main() -> ExitCode {
@@ -101,6 +135,7 @@ pub async fn run(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     };
     match cmd.as_str() {
         "token" => token(rest, env, out).await,
+        "import" => import(rest, env, out).await,
         "log" => log(rest, env, out),
         "view" => view(rest, env, out).await,
         "address" => address(rest, env, out),
@@ -255,6 +290,135 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     Ok(())
 }
 
+// ---------- import ----------
+
+/// How long Irie may take to answer.
+const IRIE_WAIT: Duration = Duration::from_secs(60);
+
+async fn import(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
+    let f = Flags::parse(args, &["name"], &[])?;
+    f.at_most(2)?;
+    match f.pos.first().map(String::as_str) {
+        Some("irie-zen") => {}
+        Some(other) => bail!("Mycylic imports irie-zen, Irie's zen, and not {other:?}"),
+        None => bail!("import needs to know what to import: irie-zen\n\n{USAGE}"),
+    }
+    let name = f.val("name").unwrap_or(zen::REF);
+    store::check_ref_name(name)?;
+    let history = match f.pos.get(1).map(String::as_str) {
+        None => {
+            let irie = env.irie.as_deref().context(|| {
+                "can't find Irie: set IRIE_BIN, or pipe its export in: \
+                 irie ctl zen export | mycylic import irie-zen -"
+            })?;
+            // The newest version first, so an export taken after it must hold it.
+            let head = run_irie(irie, &["ctl", "zen", "log", "-n", "1", "--json"]).await?;
+            let export = run_irie(irie, &["ctl", "zen", "export"]).await?;
+            let history = zen::read_export(&export)?;
+            zen::check_head(&history, &head)?;
+            history
+        }
+        Some("-") => {
+            let mut stdin = std::io::stdin();
+            if stdin.is_terminal() {
+                eprintln!("reading an export from stdin (Ctrl-D ends it)");
+            }
+            let mut bytes = Vec::new();
+            (&mut stdin)
+                .take(zen::MAX_BYTES as u64 + 1)
+                .read_to_end(&mut bytes)
+                .context(|| "reading the export from stdin")?;
+            zen::read_export(&bytes)?
+        }
+        Some(file) => {
+            let path = env.cwd.join(file);
+            let bytes = std::fs::read(&path).context(|| format!("reading {}", path.display()))?;
+            zen::read_export(&bytes)?
+        }
+    };
+    let newest = &history[history.len() - 1].name;
+    let store = env.store();
+    let parent = store.get_ref(name)?;
+    if let Some(p) = &parent {
+        let old = store.get(p)?;
+        let since = zen::since(&old, &history).context(|| {
+            format!(
+                "{name} holds {}; import with another --name",
+                describe(&old)
+            )
+        })?;
+        match since {
+            Since::Same => {
+                store.set_head(name)?;
+                writeln!(
+                    out,
+                    "{name} already holds zen up to {newest}: nothing changed"
+                )?;
+                return import_hints(out, name, newest);
+            }
+            Since::Older => bail!(
+                "this export ends at {newest}, and {name} already holds versions after it: \
+                 nothing changed"
+            ),
+            Since::Newer => {}
+            Since::Apart => eprintln!(
+                "note: this zen doesn't hold {}, the newest version {name} had: its history \
+                 started over, so the new graph follows the old one",
+                old.source["head"].as_str().unwrap_or("?")
+            ),
+        }
+    }
+    let v = zen::graph(&history, parent.clone())?;
+    let hash = store.put(&v)?;
+    store.set_ref(name, &hash)?;
+    store.set_head(name)?;
+    writeln!(
+        out,
+        "{} · {} nodes · {} edges",
+        describe(&v),
+        v.nodes.len(),
+        v.edges.len()
+    )?;
+    let after = parent
+        .map(|p| format!(", after {}", &p[..10]))
+        .unwrap_or_default();
+    writeln!(out, "version {hash} ({name}{after})")?;
+    import_hints(out, name, newest)
+}
+
+fn import_hints(out: &mut dyn Write, name: &str, newest: &str) -> Result<()> {
+    writeln!(out, "  see it: mycylic view {name}")?;
+    writeln!(
+        out,
+        "  put zen's newest version on-chain, its hash only: mycylic anchor {newest}"
+    )?;
+    Ok(())
+}
+
+/// Runs one of Irie's commands and returns what it printed.
+async fn run_irie(irie: &Path, args: &[&str]) -> Result<Vec<u8>> {
+    let shown = format!("irie {}", args.join(" "));
+    let run = tokio::process::Command::new(irie)
+        .args(args)
+        .stdin(Stdio::null())
+        .kill_on_drop(true)
+        .output();
+    let o = tokio::time::timeout(IRIE_WAIT, run)
+        .await
+        .map_err(|_| {
+            Error::new(format!(
+                "`{shown}` gave no answer in {} s",
+                IRIE_WAIT.as_secs()
+            ))
+        })?
+        .context(|| format!("running `{shown}` ({})", irie.display()))?;
+    if !o.status.success() {
+        let said = String::from_utf8_lossy(&o.stderr);
+        bail!("`{shown}` failed ({}): {}", o.status, said.trim());
+    }
+    Ok(o.stdout)
+}
+
 // ---------- view ----------
 
 /// The viewer's port unless --port says otherwise: MYCY on a phone's keypad.
@@ -327,6 +491,14 @@ async fn publish(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
     let net = Network::by_name(f.val("network").unwrap_or(BASE_SEPOLIA.name))?;
     let hash_only = f.on("hash-only");
     let mode = if hash_only { "hash-only" } else { "full" };
+    let v = store.get(&hash)?;
+    if v.source["private"] == true && !hash_only {
+        bail!(
+            "{hash} is private ({}): Mycylic puts a private graph on-chain only as its hash. \
+             `mycylic publish --hash-only` does that",
+            describe(&v)
+        );
+    }
     if !f.on("again")
         && let Some(a) = store
             .anchors(&hash)?
@@ -343,7 +515,6 @@ async fn publish(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
         return Ok(());
     }
     let key = TestnetKey::load(&env.config_dir)?;
-    let v = store.get(&hash)?;
     let bytes = store.bytes(&hash)?;
     let rpc = rpc_for(f.val("rpc"), net)?;
     eprintln!(
@@ -476,6 +647,11 @@ pub fn describe(v: &Version) -> String {
             s["chain"].as_str().unwrap_or("?"),
             s["holders"]["count"],
             s["transfers"]["count"],
+        )
+    } else if s["kind"] == zen::KIND {
+        format!(
+            "Irie's zen, {} versions, {} states",
+            s["versions"], s["states"]
         )
     } else {
         "a graph".into()
