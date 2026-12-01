@@ -34,6 +34,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 - **Irie's zen tracks with Mycylic (owner, 21 Nov).** `mycylic import irie-zen` graphs zen's versions (format `irie-zen/1`, defined in Irie's `docs/proposals/zen.md` §4 and §9).
   - The format belongs to Irie. Read only what `irie ctl zen export` and `irie ctl zen log --json` print, never Irie's files, and ask Irie for anything more.
   - A zen is private: its graph stays in `.mycylic/`, and only hashes of it go on-chain.
+- **Graphs from files (owner, 1 Dec).** `mycylic import jgf FILE --title TEXT` loads a JSON Graph Format (v2) file, keeping every label, kind, relation and metadata, and refusing the whole file rather than drop anything. An imported graph is private (`source.private`), so only its hash may go on-chain. The owner's "Local models vs Claude (1 Dec 2026)" (`~/Library/Mobile Documents/com~apple~CloudDocs/Model Map/model-graph.json`) is in the repo's `.mycylic/` under the ref `local-models-vs-claude-1-dec-2026`. Read that file; never change it.
 - **Anchoring an outside hash** (`mycylic anchor`, built 21 Nov) is opt-in and hash-only. Its first user is zen's newest version, then Irie's sidebar chain (Irie's `docs/proposals/local-chain.md`). Irie never signs: the owner runs the command.
 - **Rust**, per the owner's rule for everything new (the rust-stack skill).
 - **Licence: not decided yet.** Canopy uses FSL-1.1-ALv2. Ask when the repo first goes to GitHub.
@@ -41,7 +42,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 ## Rules
 
 - **Public chains are public forever.** Full graph data goes on-chain only when all of it is already public, such as token holders and transfers. Notes, markets, a zen and anything private get hash-only anchors, and only on the owner's word. A graph whose `source.private` is true can't be published whole.
-- **Tests use made-up data:** never the owner's real zen, notes or markets. The zen tests run a fake Irie over `tests/it/fixtures/`.
+- **Tests use made-up data:** never the owner's real zen, notes, markets or graphs. The zen tests run a fake Irie over `tests/it/fixtures/`, and the JSON Graph tests read a made-up valley there.
 - **No identity enrichment.** Never link a wallet to a real person beyond what the chain publishes, such as ENS names and explorer tags. No doxxing.
 - **Never collect anything about users.** No telemetry. No names, emails, account ids, host names or serials in a version. Nothing leaves the Mac unless the person runs a command that sends it, and servers listen on 127.0.0.1 only.
 - **Keys stay out of the repo.** The testnet key lives in `~/.config/mycylic/` (mode 0600) and is never printed. Mycylic never asks for or stores a seed phrase. Mainnet signing comes later, through a wallet the owner controls.
@@ -53,11 +54,11 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 
 ## Stack
 
-- Rust stable, edition 2024. `~/.cargo/bin` isn't on PATH by default, so run `export PATH="$HOME/.cargo/bin:$PATH"` first. The gates before each commit are `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- Rust stable, edition 2024, through Homebrew's rustup: cargo isn't on PATH by default, so run `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"` first. The gates before each commit are `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 - Few crates, each earning its place:
   - `tokio` and `axum` for the local viewer server
   - `reqwest` with rustls (see the rust-stack gotchas)
-  - `serde` and `serde_json`
+  - `serde` and `serde_json` (with `float_roundtrip`, so decimals read back to the same double)
   - `sha2` for SHA-512, which names versions
   - `sha3` for keccak-256, where Ethereum requires it
   - `k256` for secp256k1 signing
@@ -66,18 +67,19 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 - RLP and EIP-1559 encoding are written by hand (`src/rlp.rs`, `src/tx.rs`) and checked against published vectors: EIP-155's example, wallet-core's signed EIP-1559 transaction, go-ethereum's Clef sample.
 - The viewer is one self-contained HTML page, like markets-tree's `index.html`: vanilla JS, no build step, using the fluid traversal ways from the fluid-graph-navigation skill.
 - Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` or `import` run moved), `anchors/<hash>.json` (on-chain transactions, recorded beside a version) and `anchors/outside/<hex>.json` (outside hashes put on-chain by `mycylic anchor`).
-- Canonical JSON is RFC 8785 for integers within ±2^53 (`src/canon.rs`), the same rules as Irie's zen versions.
+- Canonical JSON is RFC 8785 with every number within ±2^53 (`src/canon.rs`). Decimals are written as ECMAScript writes them (Ryu's digits, ties to even), checked against RFC 8785's Appendix B and V8. Irie's zen versions keep to whole numbers, and the zen reader checks that itself.
 
 ## Commands
 
-Start with `export PATH="$HOME/.cargo/bin:$PATH"`.
+Start with `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`.
 
 - **Gates:** `cargo fmt --check`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo clippy --all-targets -- -D warnings`, `CARGO_BUILD_JOBS=4 nice -n 10 cargo test`.
-- **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`, `zen::`, `anchor::`). All integration tests share one binary, `tests/it/`.
-- **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844, for a token and for a zen, and skips when `headless_shell` isn't installed. Screenshot a page: `"$(ls -d ~/Library/Caches/ms-playwright/chromium_headless_shell-*/chrome-mac/headless_shell | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
+- **One module while iterating:** `cargo test --lib graph::`, or one integration area with `cargo test --test it publish::` (`token::`, `viewer::`, `zen::`, `jgf::`, `anchor::`). All integration tests share one binary, `tests/it/`.
+- **The headless viewer check** is `cargo test --test it viewer::`. It runs a self-test inside the page in Playwright's `headless_shell` at 1280×800 and 390×844, for a token, a zen and a JSON Graph, and skips when `headless_shell` isn't installed. Playwright build 1255 moved it to `chrome-headless-shell-mac-arm64/chrome-headless-shell`. Screenshot a page: `"$(find ~/Library/Caches/ms-playwright -path '*chromium_headless_shell-*' \( -name headless_shell -o -name chrome-headless-shell \) -type f | sort | tail -1)" --headless --hide-scrollbars --window-size=1440,900 --virtual-time-budget=8000 --screenshot=shot.png file://$PWD/graph.html` (add `--blink-settings=preferredColorScheme=0` for dark).
 - **The CLI** (`target/debug/mycylic`; `mycylic help` lists everything):
   - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads PublicNode, then 1RPC.
   - `mycylic import irie-zen`: graph Irie's zen from `irie ctl zen export` (or `-` for stdin, or a file), under the ref `irie-zen`.
+  - `mycylic import jgf FILE --title TEXT`: graph a JSON Graph file (or `-` for stdin), under the title's slug (or `--name REF`). The same file again changes nothing.
   - `mycylic log`: versions, newest first.
   - `mycylic view`: http://127.0.0.1:6929/, this Mac only. `--out graph.html` writes the page instead.
   - `mycylic address`: the testnet address, `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. The key is in `~/.config/mycylic/testnet.key`.

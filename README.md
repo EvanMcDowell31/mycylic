@@ -19,4 +19,11 @@ mycylic view                          # each zen you've had, sized by how long y
 mycylic anchor sha512:<zen's head>    # put that hash, and nothing else, on Base Sepolia
 ```
 
+A graph made elsewhere, as a JSON Graph Format (v2) file, loads whole: every label, kind, relation and metadata value. It's private, so it stays on this Mac:
+
+```sh
+mycylic import jgf graph.json --title "My graph"   # refuses the whole file rather than drop anything
+mycylic view                                        # pick a node, then walk its ties
+```
+
 Every version is canonical JSON (RFC 8785) named by its SHA-512 hash and linked to its parent, like a git commit. See `docs/PLAN.md` for the format, the on-chain layout and where M1 stands.

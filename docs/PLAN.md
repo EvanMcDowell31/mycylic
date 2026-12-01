@@ -6,6 +6,7 @@
 
 - **Built and tested:** every command below works. 63 unit and 25 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout, a strict fake node and a fake Irie, and include the viewer driven headless at desktop and phone sizes, for a token and for a zen.
 - **Also built (21 Nov):** `mycylic import irie-zen`, which graphs Irie's zen, and `mycylic anchor`, which puts another tool's SHA-512 name on-chain and nothing else (both below).
+- **Also built (1 Dec):** `mycylic import jgf`, which graphs a JSON Graph file and keeps all of it, and the viewer's way of walking one (below). The owner's "Local models vs Claude (1 Dec 2026)" is in the repo's store as `local-models-vs-claude-1-dec-2026`: 93 nodes, 262 edges, `0xc3d91358…cfa668d5`. Tests: 71 unit and 31 integration.
 - **Live:**
   - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
   - **The repo's own store:** UNI is in `.mycylic/` (gitignored) as `eth-uni`, regraphed after the switch to SHA-512 names: `0xae8d62af…aaa7f43a`, 236 nodes, 264 edges.
@@ -21,6 +22,7 @@
 |---|---|
 | `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Ethereum comes from Blockscout; Base from PublicNode, then 1RPC. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
 | `mycylic import irie-zen [- \| FILE] [--name REF]` | Graphs Irie's zen: runs `irie ctl zen log -n 1 --json` and `irie ctl zen export`, or reads an export on stdin (`-`) or from a file. Checks every version, then saves the graph under `irie-zen` and moves `HEAD`. It stays on this Mac. |
+| `mycylic import jgf <FILE \| -> [--title TEXT] [--name REF]` | Graphs a JSON Graph Format (version 2) file, keeping every node's label and metadata and every edge's relation, label and metadata. The ref is the title's slug, and the title is the graph's label unless `--title` says otherwise. It stays on this Mac. |
 | `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, the parent, and each on-chain anchor with its explorer link. |
 | `mycylic view [<ref>] [--out FILE.html] [--port N]` | Serves the viewer on `127.0.0.1:6929`. Each load reads the ref again, so a new `token` run shows on reload, and `/v/<hash>` shows any version. `--out` writes one self-contained page instead. |
 | `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. A private graph, such as a zen, goes only with `--hash-only`. |
@@ -36,9 +38,15 @@
 ## Graph format, version 2
 
 - **A version** is canonical JSON: `{"created","edges","format":"mycylic/2","nodes","parent","source"}`.
-  - Canonical means RFC 8785 for integers within ±2^53: keys sorted by UTF-16 code units at every depth (byte order for every key below U+E000), no whitespace, only the escapes JSON requires, and no floats. The writer sorts keys itself, so the order holds even if a crate turns on serde_json's `preserve_order`. RFC 8785's own key-order and string examples are tests.
-  - Irie's zen versions follow the same rules, so one writer checks both.
-  - Nodes are sorted by `id`, edges by `(from, to, kind)`, and tags within a node.
+  - Canonical means RFC 8785 with every number within ±2^53. Keys are sorted by UTF-16 code units at every depth (byte order for every key below U+E000), with no whitespace and only the escapes JSON requires. The writer sorts keys itself, so the order holds even if a crate turns on serde_json's `preserve_order`. RFC 8785's own key-order and string examples are tests.
+  - **Numbers (1 Dec):** a number is the IEEE 754 double it reads as, written as ECMAScript writes it (RFC 8785 §3.2.2.3), so `52.0` is `52` and `91.6` stays `91.6`.
+    - The digits come from Ryu through serde_json: the shortest that read back, ties to even. Rust's own `{:e}` rounds a tie up, and RFC 8785's `1424953923781206.25` sample catches that.
+    - Appendix B's samples are tests. V8 agreed on all of 623,499 doubles, a one-off check.
+    - Past ±2^53, a double would be written as digits that read back as an integer past it, so it's refused, like any such integer.
+    - serde_json's `float_roundtrip` is on, since without it a long decimal can read back one bit off.
+    - Before 1 Dec, numbers were integers only. Integers keep their digits, so every older version keeps its bytes.
+  - Irie's zen versions keep to whole numbers (`irie-zen/1`); the zen reader refuses any other number itself, so one writer still checks both.
+  - Nodes are sorted by `id`, edges by `(from, to, kind, relation, label)` and then their metadata's canonical bytes, and tags within a node.
 - **A node:**
   - `id`: chain-prefixed and lower case, such as `eth:0x1f98…`; for a state, its `sha512:` digest
   - `kind`: `address`, `contract`, `token`, or `state` (one state of a history kept elsewhere, such as a zen)
@@ -46,10 +54,13 @@
   - `tags`: sorted explorer tag slugs, plus `scam` and, on Base, `eip-7702`
   - `balance` and `share` (basis points of supply, rounded down) appear only for holders, whose balances were fetched.
   - A state has `settings` (whose canonical bytes must hash to its id), `versions` (each `{name, created, why}`, oldest first) and `kept` (seconds, before a later version replaced it).
+  - An `item` is a node of a graph read from a file. It has the file's `metadata` whole (an object), and nothing an account or state has. Its own kind, if any, is in that metadata.
 - **Labels** are only what an explorer publishes: the ENS name, else the highest-ordinal `name` tag, else a verified contract's name, else a short checksummed hash such as `0x1f98…F984`. On Base, every label is a short hash.
 - **An edge** is `transfer` for each (from, to) pair, with `count`, `total` (a decimal string summed exactly), and `first` and `last` (RFC 3339, UTC, to the second).
   - Between states it's a `step`, with no `total` and with `steps`: each version that made that change, with its why.
+  - In a graph read from a file it's a `link`, with the file's `relation`, `label` and `metadata`, each only if the file gives it. A link has no `count`, `total`, `first`, `last` or `steps`. Those are optional in the format since 1 Dec, and transfers and steps must still have them.
 - **Zero-value transfers are left out**, since they move nothing and are the usual tool of address poisoning. Their count goes in `source.transfers.zero`.
+- **`source`** for a JSON Graph file: `kind: "jgf"`, `format: "jgf/2"`, `private: true`, `title`, `file` (the `sha512:` of the bytes read, never their path) and `graph` (the file's own `id`, `label`, `type`, `directed` and `metadata`).
 - **`source`** for a token: `kind: "token"`, `chain`, `api`, `token{address,name,symbol,decimals,supply}`, `holders{basis,count,total?}` and `transfers{count,zero,first_block,last_block}`. For a zen, see below.
   - `holders.basis` is `top`, the explorer's ranking.
   - On Base it's `seen`: the largest balances among the addresses in the fetched transfers.
@@ -94,6 +105,11 @@
   - Contracts are squares. Exchanges, the token and mint/burn addresses have their own marks, and accounts flagged as scams are dimmed.
   - Transfers bend to their right with a middle arrow, so A→B and B→A stay apart.
 - **Panel:** for an account: balance, share, sent and received, the time seen, its counterparties, and an explorer link. With no pick, the overview: token facts, the largest holders, this version, its anchors and earlier versions. A badge says whether the version is on-chain.
+- **A JSON Graph:** each node is a dot sized by its ties.
+  - The three rarest kinds take green, violet and magenta, which pass the dataviz checks for all pairs in both modes. The rest are neutral, told apart by shape (dot, square, diamond, triangle), and past seven kinds the rest are "other kinds".
+  - Picking shows the metadata, then the ties grouped by relation and direction, sorted by their first numeric field (such as a gap). Each row walks to the other end. The map names the pick's ties where there is room.
+  - The overview gives the graph's own fields, its kinds, the most tied nodes and every relation. The badge reads "Private · not on-chain".
+- **Labels** try the dot's right, then its left, below and above.
 - **A zen:** each zen is a dot whose area follows how long it was kept. The one in use now keeps counting and is in the accent colour. Edges get wider with the number of steps. Picking a zen shows its settings, its versions and the changes to and from it, each with its why. The overview lists every change and says where zen's newest version is on-chain, or gives the `mycylic anchor` command. The badge reads "Private · not on-chain" until an anchor exists.
 
 ## Tests
@@ -106,6 +122,7 @@
   - **Refusals:** a node claiming chain 8453, an empty key, and a node that lies about a chunk.
   - **Token runs:** on both chains, including a node that refuses wide log ranges and an NFT.
   - **Irie's zen:** a made-up seven-version zen (`tests/it/fixtures/`, written by `make-irie-zen.sh`, whose names come from `shasum -a 512`, not Mycylic). It is imported from a file, from stdin through the real binary, and from a fake Irie. Tests cover a broken chain refused whole with the line named, an export cut short, Irie failing, re-imports, and a zen that goes on-chain only as a hash.
+  - **JSON Graph files:** a made-up valley (`tests/it/fixtures/json-graph.json`): 14 nodes and 24 edges with decimals, nesting, `null`, a node with no label, links side by side, a loop, and a label holding `</script>`. Every label, relation and metadata value comes back. The same file again changes nothing, a changed one follows the last version, and stdin works through the real binary. Each refusal names its place: a missing node, a key twice in one object, several graphs, hyperedges, an edge's own id. Publishing whole is refused, and `--hash-only` sends the header alone. A pinned hash was rebuilt separately in Python.
   - **Anchors:** the calldata is the header and the hash, nothing else. `verify` and `fetch` read it back. Malformed names, mainnets, a node on another chain and an empty key are refused.
   - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes, for a token (before and after publishing) and for a zen (before and after anchoring its head). The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors. For a zen it also checks the accent colour, the settings, versions and whys in the panel, and the badge.
 
@@ -157,6 +174,25 @@ The owner asked to "absolutely max the security and privacy of the user - like p
 - **Open:**
   - Which crate reaches the Keychain from Rust: `security-framework`, or the `security` command.
   - Whether a hash-only anchor of a private graph should commit to SHA-512(salt ‖ version hash), with a random salt kept in the vault. A private graph built from public sources, as markets-tree is, can be guessed. Its bare hash would confirm a right guess, and a salted commitment wouldn't. The same goes for an outside hash of something small, such as a zen with one version (below).
+
+## JSON Graph files (built 2026-12-01)
+
+The owner asked on 1 Dec to load a graph made elsewhere ("Local models vs Claude (1 Dec 2026)", a JSON Graph Format v2 file in iCloud) and keep every node's and edge's label, kind, relation and metadata. `mycylic import jgf` does that for any such file.
+
+- **Read strictly, so nothing is lost on the way in.** The file is `{"graph": {...}}`. The first thing Mycylic couldn't keep refuses the whole file, and the error names where:
+  - several graphs (`graphs`), or hyperedges
+  - JGF version 1 (nodes in a list)
+  - a key the format doesn't define
+  - an edge's own `id` or `directed`, which Mycylic doesn't keep yet
+  - an edge to a missing node, or an empty id
+  - metadata that isn't an object
+  - a number past ±2^53
+  - a key twice in one object, where serde_json would silently keep only the last
+- **Kept whole:** every node's `label` (its id when it has none) and `metadata`, every edge's `relation`, `label` and `metadata`, and the graph's own fields in `source.graph`. Key order isn't kept, since canonical JSON sorts keys.
+- **Named:** `--title` (else the graph's label) becomes `source.title`. The ref is its slug, such as `local-models-vs-claude-1-dec-2026`, unless `--name` says otherwise. `HEAD` moves to it.
+- **Again:** the same file and title change nothing, and a changed file follows the ref's last version. The version records the file's SHA-512, never its path, which would name the account.
+- **Private:** an imported graph may hold anything, so `publish` sends only its hash (`--hash-only`).
+- **The first one:** the owner's model map, 93 nodes and 262 edges, with all 56 decimals kept as numbers. A walk down `below` from Claude Opus 5.5 reaches Sonnet 5.5, then Haiku 5.5 and Kimi K3.1 Pro, then 26 more models below Haiku. The iCloud file was only read.
 
 ## Irie's zen (built 2026-11-21)
 
