@@ -19,23 +19,33 @@ const BEFORE: &str = r#"(function () {
 })();"#;
 const SELFTEST: &str = include_str!("viewer_selftest.js");
 
+/// The newest headless shell Playwright installed. Build 1255 moved it from
+/// `chrome-mac/headless_shell` to `chrome-headless-shell-mac-arm64/chrome-headless-shell`.
 fn headless_shell() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("HEADLESS_SHELL") {
         return Some(PathBuf::from(p));
     }
     let cache = PathBuf::from(std::env::var_os("HOME")?).join("Library/Caches/ms-playwright");
-    let mut dirs: Vec<String> = std::fs::read_dir(&cache)
+    let mut dirs: Vec<(u32, String)> = std::fs::read_dir(&cache)
         .ok()?
         .filter_map(|e| e.ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("chromium_headless_shell-"))
+        .filter_map(|n| {
+            let build = n.strip_prefix("chromium_headless_shell-")?.parse().ok()?;
+            Some((build, n))
+        })
         .collect();
     dirs.sort();
-    let p = cache
-        .join(dirs.pop()?)
-        .join("chrome-mac")
-        .join("headless_shell");
-    p.is_file().then_some(p)
+    dirs.iter().rev().find_map(|(_, dir)| {
+        [
+            "chrome-headless-shell-mac-arm64/chrome-headless-shell",
+            "chrome-headless-shell-mac-x64/chrome-headless-shell",
+            "chrome-mac/headless_shell",
+        ]
+        .iter()
+        .map(|rel| cache.join(dir).join(rel))
+        .find(|p| p.is_file())
+    })
 }
 
 #[tokio::test]
