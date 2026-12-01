@@ -10,6 +10,9 @@
   --edge: 44, 56, 70; --halo: rgba(245, 244, 239, 0.92);
   --node: #5d6d80; --contract: #c07a16; --exchange: #0d8b84; --token: #6a4ed6; --null: #9aa3ad; --scam: #c23b2e;
   --pick: #e2552c; --near: #ee9c52; --hover: #4f86c6; --ok: #1f8a4c;
+  /* A file's graph: three kinds in colour, the dataviz palette's green, violet and magenta. They pass
+     its checks for all pairs in both modes, and keep clear of the pick's orange and the hover's blue. */
+  --k1: #008a17; --k2: #6a4ce2; --k3: #ee7fac;
   --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   color-scheme: light dark;
@@ -20,6 +23,7 @@
     --edge: 196, 208, 222; --halo: rgba(17, 20, 24, 0.9);
     --node: #8ea0b4; --contract: #e2a246; --exchange: #3cc3ba; --token: #9e88ff; --null: #6c757f; --scam: #ef6a5b;
     --pick: #ff7b52; --near: #f5b46c; --hover: #82b2ea; --ok: #4cc27d;
+    --k1: #0aac23; --k2: #9887ef; --k3: #e24d8b;
   }
 }
 * { box-sizing: border-box; }
@@ -84,6 +88,19 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
 .legend .k-address { background: var(--node); } .legend .k-contract { background: var(--contract); border-radius: 2px; }
 .legend .k-exchange { background: var(--exchange); } .legend .k-token { background: var(--token); } .legend .k-pick { background: none; box-shadow: inset 0 0 0 2px var(--pick); }
+/* A file's graph: a mark per kind, its colour and shape as drawn on the map. */
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; flex: 0 0 auto; }
+.kc0 { background: var(--node); } .kc1 { background: var(--k1); } .kc2 { background: var(--k2); } .kc3 { background: var(--k3); }
+.legend i.ks-square, .sw.ks-square { border-radius: 2px; }
+.legend i.ks-diamond, .sw.ks-diamond { border-radius: 1px; transform: rotate(45deg) scale(0.82); }
+.legend i.ks-triangle, .sw.ks-triangle { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.rows .kind { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px; }
+.rows .kind .amt { margin-left: auto; }
+dl.facts dt.wide, dl.facts dd.wide { grid-column: 1 / -1; }
+dl.facts dd.wide { text-align: left; margin-bottom: 4px; }
+dl.facts summary { cursor: pointer; color: var(--hover); }
+.rows .rel { margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+.rows .rel b { color: var(--ink); font-weight: 600; }
 .zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
 .zoom button { min-width: 30px; height: 30px; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; cursor: pointer; padding: 0 8px; }
 .tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); white-space: nowrap; transform: translate(12px, -50%); }
@@ -173,7 +190,14 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   const S = V.source || {}, T = S.token || {};
   // A history kept elsewhere (Irie's zen): its states are the nodes, its steps the edges.
   const ZEN = S.kind === "irie-zen";
-  const WHAT = ZEN ? { one: "zen", many: "zens", graph: "Your zen's history", ties: "changes" } : { one: "account", many: "accounts", graph: "Holders and transfers", ties: "transfers" };
+  // A graph read from a file (a JSON Graph): items and the links between them, each with its metadata.
+  const GEN = S.kind === "jgf";
+  const G = S.graph || {};
+  const TITLE = String(S.title || G.label || G.id || "Graph");
+  const DIRECTED = !GEN || G.directed !== false;
+  const WHAT = ZEN ? { one: "zen", many: "zens", graph: "Your zen's history", ties: "changes" }
+    : GEN ? { one: "node", many: "nodes", graph: TITLE, ties: "ties" }
+    : { one: "account", many: "accounts", graph: "Holders and transfers", ties: "transfers" };
   const $ = (s, el) => (el || document).querySelector(s);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -226,19 +250,44 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   const nodes = V.nodes.map((n, i) => ({ ...n, i, x: 0, y: 0, vx: 0, vy: 0, ins: [], outs: [], tw: 0 }));
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const edges = [];
+  const lanes = new Map(); // ties from one node to another, side by side: each bends a little further
   for (const e of V.edges) {
     const s = byId.get(e.from), t = byId.get(e.to);
     if (!s || !t) continue;
-    const ed = { ...e, s, t, lg: e.total != null ? lg10(e.total) : Math.log10(1 + e.count) };
+    const lane = lanes.get(s.i + ">" + t.i) || 0;
+    lanes.set(s.i + ">" + t.i, lane + 1);
+    const ed = { ...e, s, t, lane, lg: e.total != null ? lg10(e.total) : e.count != null ? Math.log10(1 + e.count) : 0 };
     edges.push(ed);
     s.outs.push(ed);
     t.ins.push(ed);
   }
+  const degree = (n) => n.ins.length + n.outs.length;
+  // A file's graph: each node's own kind, from its metadata. The three rarest kinds are its
+  // landmarks and take the three colours: past three, colours can't stay apart for colour-blind
+  // eyes when any two dots may sit side by side. The rest are neutral and told apart by shape,
+  // the most numerous a dot; past four of those, a dot in the "other kinds".
+  const kindOf = (n) => { const m = n.metadata || {}; const k = typeof m.kind === "string" ? m.kind : typeof m.type === "string" ? m.type : ""; return k.trim(); };
+  const KINDS = [];
+  if (GEN) {
+    const counts = new Map();
+    for (const n of nodes) { const k = kindOf(n); counts.set(k, (counts.get(k) || 0) + 1); }
+    const kinds = [...counts].filter(([k]) => k).map(([name, count]) => ({ name, count }));
+    const rarest = kinds.slice().sort((a, b) => a.count - b.count || a.name.localeCompare(b.name)).slice(0, 3);
+    rarest.forEach((k, i) => { k.colour = i + 1; k.shape = "circle"; });
+    const rest = kinds.filter((k) => !k.colour).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const SHAPES = ["circle", "square", "diamond", "triangle"];
+    rest.forEach((k, i) => { k.colour = 0; k.shape = SHAPES[i] || "circle"; k.other = i >= SHAPES.length; });
+    KINDS.push(...rarest, ...rest);
+    if (counts.has("")) KINDS.push({ name: "", count: counts.get(""), colour: 0, shape: "circle", other: true });
+    const byName = new Map(KINDS.map((k) => [k.name, k]));
+    for (const n of nodes) { const k = byName.get(kindOf(n)); n.kindName = k.name; n.colour = k.colour; n.shape = k.other ? "circle" : k.shape; }
+  }
+  const kindLabel = (name) => name || "no kind";
   const tokenNode = nodes.find((n) => n.kind === "token") || null;
   const isNull = (n) => /^0x0{40}$/.test(addrOf(n.id)) || /^0x0{36}dead$/i.test(addrOf(n.id));
   const isExchange = (n) => n.tags.includes("exchange");
   const isScam = (n) => n.tags.includes("scam");
-  const named = (n) => ZEN || (n.label && n.label.indexOf("…") < 0);
+  const named = (n) => ZEN || GEN || (n.label && n.label.indexOf("…") < 0);
   let maxShare = 1;
   for (const n of nodes) if (n.share > maxShare) maxShare = n.share;
   // A zen is sized by how long it was kept; the one in use now is still being kept.
@@ -251,13 +300,14 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   for (const e of edges) { if (e.lg < lgMin) lgMin = e.lg; if (e.lg > lgMax) lgMax = e.lg; }
   // Area follows share of supply; accounts seen only in transfers are small dots.
   function radius(n) {
+    if (GEN) return 3.5 + 1.9 * Math.sqrt(degree(n)); // the more ties, the bigger
     if (n.kind === "state") return 5 + 15 * Math.sqrt(keptSecs(n) / maxKept);
     if (n.kind === "token") return 11;
     if (n.share == null) return 2.6;
     return 3.2 + Math.sqrt(n.share) * 0.33;
   }
   for (const n of nodes) n.r = radius(n);
-  const edgeWidth = (e) => 0.6 + 2.6 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5);
+  const edgeWidth = (e) => (GEN ? 1.1 : 0.6 + 2.6 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5));
   function neighbours(n) {
     const out = new Set();
     for (const e of n.outs) if (e.t !== n) out.add(e.t);
@@ -266,6 +316,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   }
   // What the labels on the overview are chosen by, highest first; the rest show on hover or pick.
   function labelPriority(n) {
+    if (GEN) return (n.colour ? 1e6 : 0) + degree(n); // landmarks always, as their colours need
     if (n.kind === "token") return 1e9;
     if (n.kind === "state") return keptSecs(n) + (n === nowNode ? 1e12 : 0);
     return (n.share || 0) * 10 + (named(n) ? 400 : 0) + (n.ins.length + n.outs.length);
@@ -617,12 +668,14 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     const cs = getComputedStyle(document.documentElement);
     const v = (name) => cs.getPropertyValue(name).trim();
     C = { edge: v("--edge"), halo: v("--halo"), ink: v("--ink"), muted: v("--muted"), node: v("--node"), contract: v("--contract"), exchange: v("--exchange"),
-      token: v("--token"), null: v("--null"), scam: v("--scam"), pick: v("--pick"), near: v("--near"), hover: v("--hover"), bg: v("--bg") };
+      token: v("--token"), null: v("--null"), scam: v("--scam"), pick: v("--pick"), near: v("--near"), hover: v("--hover"), bg: v("--bg"),
+      kinds: [v("--node"), v("--k1"), v("--k2"), v("--k3")] };
   }
   const state = { pick: null, hover: null, listHover: null };
   let drawQueued = 0;
   function redraw() { if (!drawQueued) drawQueued = requestAnimationFrame(draw); }
   function fillOf(n) {
+    if (GEN) return C.kinds[n.colour || 0];
     if (n.kind === "token" || n === nowNode) return C.token;
     if (isNull(n)) return C.null;
     if (isExchange(n)) return C.exchange;
@@ -674,8 +727,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
       ctx.globalAlpha = focus && !how ? 0.35 : isScam(n) ? 0.55 : 1;
       ctx.fillStyle = fillOf(n);
       ctx.beginPath();
-      if (n.kind === "contract") roundRect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8, Math.min(3, r * 0.4));
-      else ctx.arc(x, y, r, 0, Math.PI * 2);
+      shapePath(x, y, r, shapeOf(n));
       if (isNull(n)) { ctx.lineWidth = 1.5; ctx.setLineDash([2, 2]); ctx.strokeStyle = C.null; ctx.stroke(); ctx.setLineDash([]); }
       else ctx.fill();
       if (n.kind === "token" && r > 5) { ctx.lineWidth = 2; ctx.strokeStyle = C.bg; ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2); ctx.stroke(); }
@@ -704,11 +756,21 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
     ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
   }
+  // Contracts are squares; in a file's graph, the neutral kinds take a dot, square, diamond or triangle.
+  const shapeOf = (n) => (GEN ? n.shape : n.kind === "contract" ? "square" : "circle");
+  function shapePath(x, y, r, shape) {
+    if (shape === "square") roundRect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8, Math.min(3, r * 0.4));
+    else if (shape === "diamond") { const d = r * 1.2; ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath(); }
+    else if (shape === "triangle") { const d = r * 1.25; ctx.moveTo(x, y - d); ctx.lineTo(x + d * 0.95, y + d * 0.6); ctx.lineTo(x - d * 0.95, y + d * 0.6); ctx.closePath(); }
+    else ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
   // A transfer bends to its right, so A→B and B→A part; an arrow at its middle says which way it went.
+  // Ties side by side between the same two nodes bend further, one lane each.
+  const bendOf = (e) => 0.14 * (1 + 0.9 * (e.lane || 0));
   function edgePath(e, x1, y1, x2, y2, color, width, arrow) {
     const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
     if (len < 0.5) return;
-    const bend = 0.14;
+    const bend = bendOf(e);
     const cx = (x1 + x2) / 2 - dy * bend, cy = (y1 + y2) / 2 + dx * bend;
     ctx.strokeStyle = color;
     ctx.lineWidth = width;
@@ -716,7 +778,7 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     ctx.moveTo(x1, y1);
     ctx.quadraticCurveTo(cx, cy, x2, y2);
     ctx.stroke();
-    if ((arrow || tf.k > 1.4) && len > 36) {
+    if (DIRECTED && (arrow || tf.k > 1.4) && len > 36) {
       const t = 0.55, mt = 1 - t;
       const px = mt * mt * x1 + 2 * mt * t * cx + t * t * x2, py = mt * mt * y1 + 2 * mt * t * cy + t * t * y2;
       const tx = 2 * mt * (cx - x1) + 2 * t * (x2 - cx), ty = 2 * mt * (cy - y1) + 2 * t * (y2 - cy);
@@ -741,14 +803,18 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
       const x = X(n.x), y = Y(n.y), r = Math.max(1.6, n.r * k);
       if (x < -200 || y < -20 || x > W + 20 || y > H + 20) return false;
       if (!n.tw) n.tw = ctx.measureText(n.label).width;
-      const lx = x + r + 5, ly = y - 8, w = n.tw + 2, h = 16;
-      if (!force && !free(lx, ly, w, h)) return false;
-      placed.push([lx, ly, lx + w, ly + h]);
+      const w = n.tw + 2, h = 16;
+      // To the dot's right, else its left, below or above: the first spot that is free.
+      const spots = [[x + r + 5, y], [x - r - 5 - w, y], [x - w / 2, y + r + 9], [x - w / 2, y - r - 9]];
+      let at = spots.find(([lx, ly]) => free(lx, ly - h / 2, w, h));
+      if (!at) { if (!force) return false; at = spots[0]; }
+      const [lx, ly] = at;
+      placed.push([lx, ly - h / 2, lx + w, ly + h / 2]);
       ctx.lineWidth = 3.5;
       ctx.strokeStyle = C.halo;
-      ctx.strokeText(n.label, lx, y);
+      ctx.strokeText(n.label, lx, ly);
       ctx.fillStyle = L.get(n) === "pick" ? C.pick : C.ink;
-      ctx.fillText(n.label, lx, y);
+      ctx.fillText(n.label, lx, ly);
       return true;
     };
     const first = [];
@@ -757,15 +823,43 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     if (h) first.push(h);
     for (const n of first) show(n, true);
     if (state.pick) { const near = neighbours(state.pick).sort((a, b) => labelPriority(b) - labelPriority(a)).slice(0, 40); for (const n of near) show(n, false); }
+    relationsShown = 0;
+    if (GEN && state.pick) relationLabels(state.pick, X, Y, placed, free);
     let count = 0;
     for (const n of byPriority) {
       if (count > 220) break;
       if (L.has(n) || (!named(n) && n.share == null)) continue;
       if (show(n, false)) count++;
     }
-    labelsShown = placed.length;
+    labelsShown = placed.length - relationsShown;
   }
   let labelsShown = 0;
+  // What each of the pick's ties is (`below`, `made-by`), at the middle of its curve, where there's room.
+  function relationLabels(p, X, Y, placed, free) {
+    const font = ctx.font;
+    ctx.font = "10.5px " + getComputedStyle(document.body).fontFamily;
+    ctx.textAlign = "center";
+    let shown = 0;
+    for (const e of p.outs.concat(p.ins)) {
+      if (!e.relation || e.s === e.t || shown >= 40) continue;
+      const x1 = X(e.s.x), y1 = Y(e.s.y), x2 = X(e.t.x), y2 = Y(e.t.y), dx = x2 - x1, dy = y2 - y1;
+      if (Math.hypot(dx, dy) < 70) continue;
+      const b = bendOf(e), mx = (x1 + x2) / 2 - (dy * b) / 2, my = (y1 + y2) / 2 + (dx * b) / 2;
+      const w = ctx.measureText(e.relation).width + 4;
+      if (!free(mx - w / 2, my - 7, w, 14)) continue;
+      placed.push([mx - w / 2, my - 7, mx + w / 2, my + 7]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = C.halo;
+      ctx.strokeText(e.relation, mx, my);
+      ctx.fillStyle = C.muted;
+      ctx.fillText(e.relation, mx, my);
+      shown++;
+    }
+    ctx.textAlign = "start";
+    ctx.font = font;
+    relationsShown = shown;
+  }
+  let relationsShown = 0;
 
   // ---------- picking, hovering, details ----------
   const details = $("#details"), tip = $("#tip");
@@ -799,13 +893,16 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   function hoverNode(n, p) {
     if (n !== state.hover) { state.hover = n; redraw(); }
     if (n && p) {
-      tip.innerHTML = esc(n.label) + (n.kind === "state" ? `<small>kept ${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</small>` : n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
+      tip.innerHTML = esc(n.label) + (GEN ? `<small>${esc(kindLabel(n.kindName))}</small>` : n.kind === "state" ? `<small>kept ${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</small>` : n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
       tip.style.left = p.x + "px";
       tip.style.top = p.y + "px";
       tip.hidden = false;
     } else tip.hidden = true;
   }
+  // A kind's mark: its colour and shape, as on the map and in the key.
+  const swatch = (k) => `<i class="sw kc${k.colour || 0} ks-${k.other ? "circle" : k.shape}" aria-hidden="true"></i>`;
   function kindChips(n) {
+    if (GEN) return `<div class="chips"><span class="chip">${swatch(n)}${esc(kindLabel(n.kindName))}</span></div>`;
     if (n.kind === "state") return `<div class="chips"><span class="chip">Zen</span>${n === nowNode ? `<span class="chip k-token">Now</span>` : ""}</div>`;
     const c = [];
     c.push(n.kind === "token" ? `<span class="chip k-token">Token</span>` : n.kind === "contract" ? `<span class="chip k-contract">Contract</span>` : `<span class="chip">Address</span>`);
@@ -846,8 +943,102 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     }
     return h;
   }
+  // ---------- a file's graph: a node's metadata and ties, and the graph's overview ----------
+  const isUrl = (s) => /^https?:\/\/[^\s"<>]+$/i.test(s);
+  function valueHtml(v) {
+    if (v === null || v === undefined) return `<span class="muted">none</span>`;
+    if (typeof v === "boolean") return v ? "yes" : "no";
+    if (typeof v === "number") return esc(String(v));
+    if (typeof v === "string") return isUrl(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v.replace(/^https?:\/\//i, ""))} ↗</a>` : esc(v);
+    if (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")) {
+      const items = v.map(valueHtml).join("<br>");
+      if (v.length <= 4) return items;
+      const what = v.every((x) => typeof x === "string" && isUrl(x)) ? "links" : "items";
+      return `<details><summary>${int(v.length)} ${what}</summary>${items}</details>`;
+    }
+    return `<span class="mono">${esc(JSON.stringify(v))}</span>`;
+  }
+  // Metadata as the file gives it, key by key (in canonical order); long text gets a line of its own.
+  function metaHtml(m, skip) {
+    const keys = Object.keys(m || {}).filter((k) => !(skip || []).includes(k));
+    if (!keys.length) return "";
+    let h = `<dl class="facts">`;
+    for (const k of keys) {
+      const v = m[k], wide = (typeof v === "string" && v.length > 36 && !isUrl(v)) || (Array.isArray(v) && v.length > 1) || (v && typeof v === "object" && !Array.isArray(v));
+      h += `<dt${wide ? ` class="wide"` : ""}>${esc(k.replace(/_/g, " "))}</dt><dd${wide ? ` class="wide"` : ""}>${valueHtml(v)}</dd>`;
+    }
+    return h + `</dl>`;
+  }
+  // A tie's metadata in a few words, such as "gap 4" or "hard 5/5 · coding 8/8".
+  function summary(m) {
+    const parts = Object.keys(m || {}).map((k) => `${k.replace(/_/g, " ")} ${typeof m[k] === "object" && m[k] !== null ? JSON.stringify(m[k]) : m[k]}`);
+    const s = parts.join(" · ");
+    return s.length > 30 ? s.slice(0, 29).trimEnd() + "…" : s;
+  }
+  // A number to sort a group of ties by: the first numeric metadata they all have, such as a gap.
+  function sortKey(rows) {
+    const first = rows[0] && rows[0].e.metadata ? Object.keys(rows[0].e.metadata).find((k) => typeof rows[0].e.metadata[k] === "number") : null;
+    return first && rows.every((r) => r.e.metadata && typeof r.e.metadata[first] === "number") ? first : null;
+  }
+  function itemHtml(n) {
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr">${esc(n.id)}</div>`;
+    h += metaHtml(n.metadata, ["kind"]);
+    // Its ties, by relation and direction: each row walks to the node at the other end.
+    const groups = new Map();
+    const add = (e, other, dir) => {
+      const key = dir + " " + (e.relation || "");
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { dir, rel: e.relation || "", rows: [] }));
+      g.rows.push({ e, other });
+    };
+    for (const e of n.outs) add(e, e.t, "→");
+    for (const e of n.ins) if (e.s !== n) add(e, e.s, "←");
+    const list = [...groups.values()].sort((a, b) => b.rows.length - a.rows.length || a.rel.localeCompare(b.rel) || (a.dir === "→" ? -1 : 1));
+    if (list.length) h += `<h3>${int(degree(n))} tie${degree(n) === 1 ? "" : "s"}</h3>`;
+    for (const g of list) {
+      const k = sortKey(g.rows);
+      g.rows.sort((a, b) => (k ? a.e.metadata[k] - b.e.metadata[k] : 0) || a.other.label.localeCompare(b.other.label));
+      const rel = g.rel ? `<b>${esc(g.rel)}</b>` : "tied to";
+      const what = g.dir === "→" ? `${esc(n.label)} ${rel} …` : `… ${rel} ${esc(n.label)}`;
+      h += `<ul class="rows"><li class="rel">${what} <span class="muted">(${int(g.rows.length)})</span></li>`;
+      for (const { e, other } of g.rows.slice(0, 120)) {
+        const name = other.label + (e.label ? ` (${e.label})` : "");
+        const said = Object.keys(e.metadata || {}).map((x) => `${x.replace(/_/g, " ")} ${JSON.stringify(e.metadata[x])}`).join(", ");
+        const title = (g.dir === "→" ? `${n.label} ${g.rel || "→"} ${other.label}` : `${other.label} ${g.rel || "→"} ${n.label}`) + (said ? `: ${said}` : "");
+        h += row(other, g.dir, summary(e.metadata), title, name);
+      }
+      h += `</ul>`;
+      if (g.rows.length > 120) h += `<p class="muted">and ${int(g.rows.length - 120)} more</p>`;
+    }
+    return h;
+  }
+  function genOverviewHtml() {
+    let h = `<h2>${esc(TITLE)}</h2><div class="chips"><span class="chip">JSON Graph</span>${S.private ? `<span class="chip">Private</span>` : ""}</div>`;
+    if (G.label && G.label !== TITLE) h += `<p class="muted">${esc(G.label)}</p>`;
+    h += `<dl class="facts"><dt>Nodes</dt><dd>${int(nodes.length)}</dd><dt>Ties</dt><dd>${int(edges.length)}</dd>`;
+    if (G.type) h += `<dt>Type</dt><dd>${esc(G.type)}</dd>`;
+    if (G.id) h += `<dt>Its id</dt><dd class="mono">${esc(G.id)}</dd>`;
+    h += `<dt>Directed</dt><dd>${DIRECTED ? "yes" : "no"}</dd></dl>`;
+    if (G.metadata && Object.keys(G.metadata).length) h += `<h3>About it</h3>${metaHtml(G.metadata)}`;
+    h += `<h3>Kinds</h3><ul class="rows">`;
+    for (const k of KINDS) h += `<li class="kind">${swatch(k)}<span>${esc(kindLabel(k.name))}</span><span class="amt">${int(k.count)}</span></li>`;
+    h += `</ul>`;
+    const top = nodes.slice().sort((a, b) => degree(b) - degree(a) || a.label.localeCompare(b.label)).slice(0, 15);
+    if (top.length) {
+      h += `<h3>Most tied</h3><ul class="rows">`;
+      for (const n of top) h += row(n, "", `${int(degree(n))} ties`, `${n.label} (${kindLabel(n.kindName)})`);
+      h += `</ul>`;
+    }
+    const rels = new Map();
+    for (const e of edges) rels.set(e.relation || "", (rels.get(e.relation || "") || 0) + 1);
+    h += `<h3>Relations</h3><dl class="facts">`;
+    for (const [r, c] of [...rels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) h += `<dt>${r ? esc(r) : `<span class="muted">none named</span>`}</dt><dd>${int(c)}</dd>`;
+    h += `</dl><p class="muted">Each dot is a node, sized by its ties. The three rarest kinds are in colour; the rest are told apart by shape. Pick one to walk its ties.</p>`;
+    return h + versionHtml();
+  }
   function renderDetails() {
     const n = state.pick;
+    if (GEN) { details.innerHTML = n ? itemHtml(n) : genOverviewHtml(); return; }
     if (!n) { details.innerHTML = ZEN ? zenOverviewHtml() : overviewHtml(); return; }
     if (n.kind === "state") { details.innerHTML = stateHtml(n); return; }
     const sent = n.outs.filter((e) => e.t !== n), got = n.ins.filter((e) => e.s !== n);
@@ -1035,13 +1226,13 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
   let found = [], active = 0;
   function search() {
     const q = find.value.trim().toLowerCase();
-    const said = (n) => (n.versions || []).some((v) => v.why.toLowerCase().includes(q));
-    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q) || said(n)).sort((a, b) => (b.share || 0) - (a.share || 0) || a.label.localeCompare(b.label)).slice(0, 8);
+    const said = (n) => (n.versions || []).some((v) => v.why.toLowerCase().includes(q)) || (GEN && (n.kindName.toLowerCase().includes(q) || n.id.toLowerCase().includes(q)));
+    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q) || said(n)).sort((a, b) => (b.share || 0) - (a.share || 0) || (GEN ? (b.label.toLowerCase().startsWith(q) ? 1 : 0) - (a.label.toLowerCase().startsWith(q) ? 1 : 0) || degree(b) - degree(a) : 0) || a.label.localeCompare(b.label)).slice(0, 8);
     active = 0;
     drawResults();
   }
   function drawResults() {
-    results.innerHTML = found.map((n, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === active}"><span>${esc(n.label)}</span><small>${esc(addrOf(n.id).slice(0, 8))}…</small></button>`).join("") || (find.value.trim() ? `<div class="muted" style="padding:6px 8px">Nothing here by that name</div>` : "");
+    results.innerHTML = found.map((n, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === active}"><span>${esc(n.label)}</span><small>${GEN ? esc(kindLabel(n.kindName)) : esc(addrOf(n.id).slice(0, 8)) + "…"}</small></button>`).join("") || (find.value.trim() ? `<div class="muted" style="padding:6px 8px">Nothing here by that name</div>` : "");
     results.hidden = !find.value.trim();
     find.setAttribute("aria-expanded", String(!results.hidden));
   }
@@ -1148,8 +1339,27 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
       dd.textContent = dd.textContent.replace("an address or name", "a zen by what changed").replace("account's transfers", "zen's changes").replace(/an account/g, "a zen").replace(/that account/g, "that zen");
     }
   }
+  function genHeader() {
+    $("#title").innerHTML = `<b>${esc(TITLE)}</b> · JSON Graph · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = `${TITLE} · Mycylic`;
+    const badge = $("#badge"), a = (DATA.anchors || [])[0];
+    if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else { badge.textContent = S.private ? "Private · not on-chain" : "Not on-chain yet"; badge.removeAttribute("href"); badge.title = S.private ? "Only its hash may ever go on-chain" : "Not on-chain yet"; }
+    $("#note").textContent = `${int(nodes.length)} nodes · ${int(edges.length)} ties`;
+    const shown = KINDS.filter((k) => !k.other), others = KINDS.filter((k) => k.other);
+    $(".legend").innerHTML = shown.map((k) => `<li><i class="kc${k.colour} ks-${k.shape}"></i>${esc(kindLabel(k.name))}</li>`).join("")
+      + (others.length ? `<li><i class="kc0"></i>${others.length === 1 ? esc(kindLabel(others[0].name)) : `${int(others.length)} other kinds`}</li>` : "")
+      + `<li><i class="k-pick"></i>Picked</li>`;
+    find.placeholder = "Find a node by name or kind";
+    find.setAttribute("aria-label", find.placeholder);
+    canvas.setAttribute("aria-label", `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
+    for (const dd of document.querySelectorAll("#keys dd")) {
+      dd.textContent = dd.textContent.replace("an address or name", "a node by name or kind").replace("account's transfers", "node's ties").replace(/an account/g, "a node").replace(/that account/g, "that node");
+    }
+  }
   function header() {
     if (ZEN) return zenHeader();
+    if (GEN) return genHeader();
     const chain = S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "";
     $("#title").innerHTML = `<b>${esc(T.symbol || T.name || "Graph")}</b> on ${esc(chain)} · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
     document.title = `${T.symbol || "Graph"} on ${chain} · Mycylic`;
@@ -1200,6 +1410,8 @@ dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; 
     byId,
     camera: () => ({ ...tf }),
     labels: () => labelsShown,
+    relations: () => relationsShown,
+    kinds: () => KINDS.map((k) => ({ ...k })),
     drawNow: () => draw(),
     screenOf: (id) => { const n = byId.get(id); return n ? { x: n.x * tf.k + tf.x, y: n.y * tf.k + tf.y } : null; },
     neighbours: (id) => neighbours(byId.get(id)).map((n) => n.id),

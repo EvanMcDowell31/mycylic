@@ -230,3 +230,49 @@ async fn the_zen_viewer_works_headless() {
     }
     assert_eq!(failed, 0, "zen viewer checks failed");
 }
+
+/// A JSON Graph file, made up: on a desktop while private, and on a phone once its hash is on-chain.
+#[tokio::test]
+async fn the_json_graph_viewer_works_headless() {
+    let Some(shell) = headless_shell() else {
+        eprintln!("skipped: Playwright's headless_shell is not installed here");
+        return;
+    };
+    let d = Dirs::new("view-jgf");
+    std::fs::write(
+        d.env.cwd.join("valley.json"),
+        include_bytes!("fixtures/json-graph.json"),
+    )
+    .unwrap();
+    run(&d, &["import", "jgf", "valley.json", "--name", "valley"])
+        .await
+        .unwrap();
+    let (hash, _) = d.store().resolve(None).unwrap();
+    let private = mycylic::view::page(&d.store(), &hash, Some("valley"), false).unwrap();
+    assert!(
+        !private.contains("</script><b>"),
+        "a label can't close the page's script"
+    );
+    let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
+    run(&d, &["address"]).await.unwrap();
+    run(&d, &["publish", "--hash-only", "--rpc", &url])
+        .await
+        .unwrap();
+    let anchored = mycylic::view::page(&d.store(), &hash, Some("valley"), false).unwrap();
+    let mut failed = 0;
+    for (size, profile, page) in [
+        ("1280,800", "jgf-desktop", private),
+        ("390,844", "jgf-phone", anchored),
+    ] {
+        let (ok, fail) = selftest(&shell, &d, page, size, profile).await;
+        for want in [
+            "a tie in the panel walks to the node at its other end",
+            "a label with < > & shows as text",
+            "a landmark is drawn in its kind's colour",
+        ] {
+            assert!(ok.iter().any(|c| c == want), "{want}, at {size}");
+        }
+        failed += fail.len();
+    }
+    assert_eq!(failed, 0, "JSON Graph viewer checks failed");
+}

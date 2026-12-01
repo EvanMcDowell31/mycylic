@@ -11,6 +11,8 @@
     await wait(50);
     const data = JSON.parse(document.getElementById("data").textContent);
     const zen = (data.version.source || {}).kind === "irie-zen";
+    const gen = (data.version.source || {}).kind === "jgf"; // a graph read from a file
+    const ties = (n) => n.ins.length + n.outs.length;
     const details = () => document.getElementById("details").textContent;
     const canvas = document.getElementById("map");
     const box = () => canvas.getBoundingClientRect();
@@ -41,10 +43,32 @@
       el.remove();
       check("the zen in use now is in the accent colour", got.every((v, i) => Math.abs(v - want[i]) <= 3), [got, want]);
     }
+    if (gen) {
+      // The three rarest kinds take the three colours; the rest are neutral, told apart by shape.
+      const kinds = m.kinds(), rare = kinds.slice().filter((k) => k.name).sort((a, b) => a.count - b.count || a.name.localeCompare(b.name)).slice(0, 3);
+      check("the three rarest kinds are in colour", rare.every((k, i) => k.colour === i + 1) && kinds.filter((k) => k.colour).length === Math.min(3, kinds.length), kinds);
+      const legend = document.querySelector(".legend").textContent;
+      check("the key names every kind", kinds.filter((k) => !k.other).every((k) => legend.includes(k.name)), legend);
+      const mark = m.nodes.filter((n) => n.colour === 1).sort((a, b) => b.r - a.r)[0];
+      const p = m.screenOf(mark.id), dpr = window.devicePixelRatio || 1;
+      const got = Array.from(canvas.getContext("2d").getImageData(Math.round(p.x * dpr), Math.round(p.y * dpr), 1, 1).data).slice(0, 3);
+      const el = document.createElement("i");
+      el.style.color = getComputedStyle(document.documentElement).getPropertyValue("--k1").trim();
+      document.body.appendChild(el);
+      const want = getComputedStyle(el).color.match(/\d+/g).slice(0, 3).map(Number);
+      el.remove();
+      check("a landmark is drawn in its kind's colour", got.every((v, i) => Math.abs(v - want[i]) <= 3), [mark.id, got, want]);
+      check("every landmark is labelled, as its colour needs", m.labels() >= m.nodes.filter((n) => n.colour).length, m.labels());
+    }
     check("labels are drawn on the overview", m.labels() >= Math.min(5, m.nodes.length), m.labels());
     check("the trail stays out of sight with one place in it", document.getElementById("trail").hidden);
     const badge = document.getElementById("badge"), anchor = (data.anchors || [])[0], outside = (data.outside || [])[0];
-    if (zen && outside) {
+    if (gen && anchor) {
+      check("the badge says its hash is on-chain", badge.textContent === "Hash on " + anchor.network && badge.href === anchor.url, badge.textContent);
+    } else if (gen) {
+      check("the badge says the graph is private", badge.textContent === "Private · not on-chain" && !badge.hasAttribute("href"), badge.textContent);
+      check("the overview says only its hash may go on-chain", details().includes("only ever as its hash"));
+    } else if (zen && outside) {
       check("the badge says zen's head is on-chain", badge.textContent === "Head on " + outside.network, badge.textContent);
       check("…and links to its transaction", badge.href === outside.url && /\/tx\/0x[0-9a-f]{64}$/.test(outside.url), [badge.href, outside.url]);
       check("the overview lists the head's anchor", details().includes(outside.network + " · its hash"));
@@ -62,7 +86,9 @@
     // A click picks the account under it, by distance.
     const big = zen
       ? m.nodes.slice().sort((a, b) => b.r - a.r)[0]
-      : m.nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share)[0];
+      : gen
+        ? m.nodes.slice().sort((a, b) => ties(b) - ties(a) || a.id.localeCompare(b.id))[0]
+        : m.nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share)[0];
     let at = m.screenOf(big.id);
     point("pointerdown", at.x + 3, at.y + 2);
     point("pointerup", at.x + 3, at.y + 2);
@@ -74,6 +100,15 @@
       check("…with its settings", details().includes("Settings") && details().includes("text size"), details().slice(0, 160));
       check("…its versions and their whys", big.versions.every((v) => details().includes(v.why)));
       check("…and the changes to and from it", details().includes("Changes to and from it"));
+    }
+    if (gen) {
+      const meta = Object.keys(big.metadata || {}).filter((k) => k !== "kind");
+      check("…with its metadata", meta.every((k) => details().includes(k.replace(/_/g, " "))), meta);
+      const rels = [...new Set(big.outs.concat(big.ins).map((e) => e.relation).filter(Boolean))];
+      check("…and its ties by relation", rels.length > 0 && rels.every((r) => details().includes(r)), rels);
+      check("…and its tie count", details().includes(ties(big) + " ties"), ties(big));
+      m.drawNow(); // a redraw queued for the next frame may not have run yet under virtual time
+      check("the pick's ties are named on the map", m.relations() > 0, m.relations());
     }
 
     // An arrow key steps along one of its transfers, toward the side it lies on.
@@ -134,6 +169,36 @@
     await wait(20);
     check("Esc again clears the pick", m.state.pick === null);
     if (zen) check("the overview lists every change", data.version.nodes.every((n) => n.versions.every((v) => details().includes(v.why))));
+    else if (gen) {
+      check("the overview lists its kinds, most tied nodes and relations", ["Kinds", "Most tied", "Relations"].every((s) => details().includes(s)));
+      // Walk from the overview: the most tied node, then along one of its ties to the other end.
+      const first = document.querySelector("#details [data-id]");
+      first.click();
+      await wait(30);
+      check("a row in the overview picks its node", m.state.pick && m.state.pick.id === first.dataset.id, m.state.pick && m.state.pick.id);
+      const from = m.state.pick, tie = [...document.querySelectorAll("#details [data-id]")].find((b) => b.dataset.id !== from.id);
+      tie.click();
+      await wait(30);
+      const there = m.state.pick;
+      check("a tie in the panel walks to the node at its other end", there && there.id === tie.dataset.id && m.neighbours(from.id).includes(there.id), there && there.id);
+      history.back();
+      await wait(100);
+      check("Back walks the tie back", m.state.pick === from, m.state.pick && m.state.pick.id);
+      // A label is text, never markup.
+      const odd = m.nodes.find((n) => /[<>&]/.test(n.label));
+      if (odd) {
+        const f = document.getElementById("find");
+        f.value = odd.label.slice(0, 4);
+        f.dispatchEvent(new Event("input", { bubbles: true }));
+        const b = [...document.querySelectorAll("#results [data-i]")].find((x) => x.textContent.includes(odd.label));
+        b.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+        await wait(30);
+        const h2 = document.querySelector("#details h2");
+        check("a label with < > & shows as text", m.state.pick === odd && h2.textContent === odd.label && h2.children.length === 0, h2 && h2.innerHTML);
+      }
+      key("Escape");
+      await wait(20);
+    }
     else check("the overview lists the largest holders", details().includes("Largest holders"));
 
     // Finding by name.
