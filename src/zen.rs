@@ -94,6 +94,9 @@ fn read_line(line: &[u8], n: usize, before: Option<&ZenVersion>) -> Result<ZenVe
              its name"
         );
     }
+    if !integers_only(&value) {
+        bail!("line {n} holds a number that isn't whole, and {FORMAT} has no floats");
+    }
     let Some(obj) = value.as_object() else {
         bail!("line {n} of the export is not a JSON object");
     };
@@ -136,6 +139,17 @@ fn read_line(line: &[u8], n: usize, before: Option<&ZenVersion>) -> Result<ZenVe
         state: canon::digest(&canon::to_vec(zen)?),
         zen: zen.clone(),
     })
+}
+
+/// Every number a whole one, as `irie-zen/1` says (Irie's `docs/proposals/zen.md` §4). Canonical
+/// JSON itself takes any number within ±2^53, so this keeps zen to its own rule.
+fn integers_only(v: &Value) -> bool {
+    match v {
+        Value::Number(n) => !n.is_f64(),
+        Value::Array(items) => items.iter().all(integers_only),
+        Value::Object(map) => map.values().all(integers_only),
+        _ => true,
+    }
 }
 
 fn text<'a>(obj: &'a Map<String, Value>, key: &str, n: usize) -> Result<&'a str> {
@@ -429,6 +443,10 @@ mod tests {
         );
         assert!(fmt(r#"{"created":"2026-11-15T09:00:00Z","format":"irie-zen/1","why":"","zen":{"dim":0.5}}"#)
             .contains("no floats"));
+        assert!(fmt(r#"{"created":"2026-11-15T09:00:00Z","format":"irie-zen/1","why":"","zen":{"a":[{"b":1e-7}]}}"#)
+            .contains("no floats"));
+        assert!(fmt(r#"{"created":"2026-11-15T09:00:00Z","format":"irie-zen/1","why":"","zen":{"dim":5.0}}"#)
+            .contains("not in canonical form"));
         assert!(
             fmt(r#"{"created":"2026-11-15T09:00:00Z","format":"irie-zen/1","why":""}"#)
                 .contains("no zen object")

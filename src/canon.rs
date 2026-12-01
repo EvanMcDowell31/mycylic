@@ -1,19 +1,25 @@
-//! Canonical JSON: RFC 8785 (the JSON Canonicalization Scheme) for integers within ±2^53.
+//! Canonical JSON: RFC 8785 (the JSON Canonicalization Scheme), with numbers held within ±2^53.
 //!
 //! - Keys are sorted by their UTF-16 code units, as RFC 8785 says. That is byte order for every key
 //!   below U+E000, so for ASCII keys it is plain sorting.
 //! - No whitespace, and strings carry only the escapes JSON requires (serde_json writes those).
-//! - Numbers are integers within ±2^53, where every RFC 8785 writer gives the same digits. Irie's
-//!   zen versions keep the same rule (Irie's `docs/proposals/zen.md` §4), so one writer checks both.
+//! - Numbers are IEEE 754 doubles, written as ECMAScript writes them (RFC 8785 §3.2.2.3): `52`,
+//!   `91.6`, `0.000001`, `5e-324`. So `52.0` and `5.2e1` are both written `52`.
+//! - Every number lies within ±2^53, where a double still holds every integer. A larger count or
+//!   amount belongs in a decimal string, as token balances are (see [`crate::num`]).
+//! - Irie's zen versions keep to integers (Irie's `docs/proposals/zen.md` §4). The zen reader holds
+//!   them to that itself, so one writer checks both.
 //!
 //! The writer sorts keys itself rather than trusting `serde_json::Map` to be a `BTreeMap`: any crate
 //! in the build that turns on serde_json's `preserve_order` feature would silently change that.
+//! Reading a number back to the same double needs serde_json's `float_roundtrip`, which `Cargo.toml`
+//! turns on: without it, serde_json may read a long decimal one bit off.
 
 use serde::Serialize;
 use serde_json::Value;
 use sha2::{Digest, Sha512};
 
-use crate::{Result, bail};
+use crate::{Context, Result, bail};
 
 /// The canonical bytes of any serializable value.
 pub fn to_vec<T: Serialize>(v: &T) -> Result<Vec<u8>> {
@@ -55,17 +61,7 @@ fn write(v: &Value, out: &mut Vec<u8>) -> Result<()> {
     match v {
         Value::Null => out.extend_from_slice(b"null"),
         Value::Bool(b) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
-        Value::Number(n) => {
-            let safe = match (n.as_i64(), n.as_u64()) {
-                (Some(i), _) => i.unsigned_abs() <= MAX_INT,
-                (None, Some(u)) => u <= MAX_INT,
-                _ => bail!("canonical JSON has no floats, and found {n}"),
-            };
-            if !safe {
-                bail!("canonical JSON keeps integers within ±2^53, and found {n}");
-            }
-            out.extend_from_slice(n.to_string().as_bytes());
-        }
+        Value::Number(n) => out.extend_from_slice(number(n)?.as_bytes()),
         Value::String(s) => serde_json::to_writer(&mut *out, s)?,
         Value::Array(items) => {
             out.push(b'[');
@@ -93,6 +89,96 @@ fn write(v: &Value, out: &mut Vec<u8>) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A number's canonical text. An integer keeps its digits; any other number is the double it was
+/// read as, written as ECMAScript writes it.
+fn number(n: &serde_json::Number) -> Result<String> {
+    let safe = match (n.as_i64(), n.as_u64(), n.as_f64()) {
+        (Some(i), _, _) => i.unsigned_abs() <= MAX_INT,
+        (None, Some(u), _) => u <= MAX_INT,
+        (None, None, Some(f)) => f.abs() <= MAX_INT as f64,
+        _ => false,
+    };
+    if !safe {
+        bail!("canonical JSON keeps numbers within ±2^53, and found {n}");
+    }
+    match n.as_f64() {
+        Some(f) if n.is_f64() => es_number(f),
+        _ => Ok(n.to_string()),
+    }
+}
+
+/// A double as ECMAScript's Number::toString writes it (ECMA-262 §7.1.12.1), as RFC 8785 §3.2.2.3
+/// requires: the fewest digits that read back as the same double, the closest when several are as
+/// short, and the even one on a tie. They are written plain from 10^-6 up to 10^21, and as `1e+21`
+/// or `1.5e-7` past that.
+pub fn es_number(x: f64) -> Result<String> {
+    if !x.is_finite() {
+        bail!("JSON has no {x}");
+    }
+    if x == 0.0 {
+        return Ok("0".into()); // and minus zero
+    }
+    // serde_json writes doubles with Ryu, which picks those digits, ties to even included. (Rust's
+    // own `{:e}` rounds a tie up: 1424953923781206.25 comes out …206.3, not …206.2.)
+    let ryu = serde_json::Number::from_f64(x.abs())
+        .context(|| format!("JSON has no {x}"))?
+        .to_string();
+    let (digits, n) = decimal(&ryu).context(|| format!("reading {ryu} back"))?;
+    let k = digits.len() as i32;
+    // x is 0.digits × 10^n, with k digits.
+    let mut s = String::with_capacity(32);
+    if x < 0.0 {
+        s.push('-');
+    }
+    if k <= n && n <= 21 {
+        s.push_str(&digits);
+        s.extend(std::iter::repeat_n('0', (n - k) as usize));
+    } else if 0 < n && n <= 21 {
+        let (whole, frac) = digits.split_at(n as usize);
+        s.push_str(whole);
+        s.push('.');
+        s.push_str(frac);
+    } else if -6 < n && n <= 0 {
+        s.push_str("0.");
+        s.extend(std::iter::repeat_n('0', n.unsigned_abs() as usize));
+        s.push_str(&digits);
+    } else {
+        let (first, rest) = digits.split_at(1);
+        s.push_str(first);
+        if !rest.is_empty() {
+            s.push('.');
+            s.push_str(rest);
+        }
+        let e = n - 1;
+        s.push('e');
+        s.push(if e < 0 { '-' } else { '+' });
+        s.push_str(&e.unsigned_abs().to_string());
+    }
+    Ok(s)
+}
+
+/// A positive decimal such as `91.6`, `1e23` or `1.5e-7` as its significant digits (no leading or
+/// trailing zeros) and n, where the number is 0.digits × 10^n.
+fn decimal(text: &str) -> Option<(String, i32)> {
+    let (mantissa, exp) = match text.split_once(['e', 'E']) {
+        Some((m, e)) => (m, e.parse::<i32>().ok()?),
+        None => (text, 0),
+    };
+    let (whole, frac) = mantissa.split_once('.').unwrap_or((mantissa, ""));
+    if !(whole.bytes().chain(frac.bytes())).all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let all = format!("{whole}{frac}");
+    let lead = all.len() - all.trim_start_matches('0').len();
+    let digits = all.trim_matches('0');
+    if digits.is_empty() {
+        return None;
+    }
+    // The first significant digit sits at 10^(whole.len() - lead - 1 + exp).
+    let n = i32::try_from(whole.len()).ok()? - i32::try_from(lead).ok()? + exp;
+    Some((digits.to_string(), n))
 }
 
 #[cfg(test)]
@@ -131,18 +217,133 @@ mod tests {
         assert!(!is_digest(&d[..100]));
     }
 
+    /// Text in, canonical text out.
+    fn canonical(text: &str) -> String {
+        let v: Value = serde_json::from_str(text).unwrap();
+        String::from_utf8(to_vec(&v).unwrap()).unwrap()
+    }
+
     #[test]
-    fn refuses_floats_and_unsafe_integers() {
-        assert!(to_vec(&json!({"a": 1.5})).is_err());
-        assert!(to_vec(&json!({"a": -2})).is_ok());
+    fn numbers_within_2_to_the_53() {
+        assert_eq!(
+            to_vec(&json!({"a": 1.5, "b": -2})).unwrap(),
+            br#"{"a":1.5,"b":-2}"#
+        );
         assert_eq!(to_vec(&json!([1u64 << 53])).unwrap(), b"[9007199254740992]");
         assert_eq!(
             to_vec(&json!([-(1i64 << 53)])).unwrap(),
             b"[-9007199254740992]"
         );
+        assert_eq!(
+            to_vec(&json!([9_007_199_254_740_992.0])).unwrap(),
+            b"[9007199254740992]"
+        );
         assert!(to_vec(&json!([(1u64 << 53) + 1])).is_err());
         assert!(to_vec(&json!([-(1i64 << 53) - 1])).is_err());
         assert!(to_vec(&json!([u64::MAX])).is_err());
+        // A double past 2^53 would be written as digits that read back as an integer past it.
+        for big in ["1e16", "-1e16", "1e21", "1e300", "18446744073709551616"] {
+            let v: Value = serde_json::from_str(big).unwrap();
+            let e = to_vec(&v).unwrap_err().to_string();
+            assert!(e.contains("within ±2^53"), "{big}: {e}");
+        }
+    }
+
+    #[test]
+    fn numbers_are_written_as_ecmascript_writes_them() {
+        for (given, written) in [
+            ("52.0", "52"),
+            ("5.2e1", "52"),
+            ("-0.0", "0"),
+            ("91.6", "91.6"),
+            ("0.05", "0.05"),
+            ("1.125", "1.125"),
+            ("124.3", "124.3"),
+            ("1E-7", "1e-7"),
+            ("0.000001", "0.000001"),
+            ("123456789.5e-3", "123456.7895"),
+            ("0.1", "0.1"),
+            ("1.7976931348623157e-300", "1.7976931348623157e-300"),
+        ] {
+            assert_eq!(canonical(given), written, "{given}");
+        }
+        assert!(es_number(f64::NAN).is_err());
+        assert!(es_number(f64::INFINITY).is_err());
+    }
+
+    /// RFC 8785 Appendix B's samples, each also what V8 writes (§3.2.2.3 names V8 as a reference).
+    #[test]
+    fn rfc8785_number_samples() {
+        for (bits, written) in [
+            (0x0000000000000000_u64, "0"),
+            (0x8000000000000000, "0"),
+            (0x0000000000000001, "5e-324"),
+            (0x8000000000000001, "-5e-324"),
+            (0x7fefffffffffffff, "1.7976931348623157e+308"),
+            (0xffefffffffffffff, "-1.7976931348623157e+308"),
+            (0x4340000000000000, "9007199254740992"),
+            (0xc340000000000000, "-9007199254740992"),
+            (0x4430000000000000, "295147905179352830000"),
+            (0x44b52d02c7e14af5, "9.999999999999997e+22"),
+            (0x44b52d02c7e14af6, "1e+23"),
+            (0x44b52d02c7e14af7, "1.0000000000000001e+23"),
+            (0x444b1ae4d6e2ef4e, "999999999999999700000"),
+            (0x444b1ae4d6e2ef4f, "999999999999999900000"),
+            (0x444b1ae4d6e2ef50, "1e+21"),
+            (0x3eb0c6f7a0b5ed8c, "9.999999999999997e-7"),
+            (0x3eb0c6f7a0b5ed8d, "0.000001"),
+            (0x41b3de4355555553, "333333333.3333332"),
+            (0x41b3de4355555554, "333333333.33333325"),
+            (0x41b3de4355555555, "333333333.3333333"),
+            (0x41b3de4355555556, "333333333.3333334"),
+            (0x41b3de4355555557, "333333333.33333343"),
+            (0xbecbf647612f3696, "-0.0000033333333333333333"),
+            (0x43143ff3c1cb0959, "1424953923781206.2"),
+        ] {
+            assert_eq!(
+                es_number(f64::from_bits(bits)).unwrap(),
+                written,
+                "{bits:016x}"
+            );
+        }
+        assert!(
+            es_number(f64::from_bits(0x7fffffffffffffff)).is_err(),
+            "NaN"
+        );
+        assert!(
+            es_number(f64::from_bits(0x7ff0000000000000)).is_err(),
+            "Infinity"
+        );
+    }
+
+    /// What is written reads back as the same double, and writes the same again: what makes a
+    /// version's bytes check against its hash. Doubles of every size, and decimals as people write
+    /// them, such as 91.6.
+    #[test]
+    fn numbers_read_back_exactly() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        for i in 0..40_000 {
+            let r = next();
+            let x = if i % 2 == 0 {
+                f64::from_bits(r)
+            } else {
+                (r % 10_000_000) as f64 / 10f64.powi((r >> 40) as i32 % 9)
+            };
+            if !x.is_finite() || x.abs() > MAX_INT as f64 {
+                continue;
+            }
+            let text = es_number(x).unwrap();
+            let back: f64 = serde_json::from_str(&text).unwrap();
+            let bits = |f: f64| (f + 0.0).to_bits(); // minus zero is written 0
+            assert_eq!(bits(back), bits(x), "{text} read back as {back}");
+            assert_eq!(canonical(&text), text);
+        }
     }
 
     /// RFC 8785 §3.2.3: keys sort by UTF-16 code units, so the emoji (a surrogate pair, D83D)
