@@ -15,7 +15,7 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | reqwest 0.13.5 | https://crates.io/crates/reqwest | MIT OR Apache-2.0 | HTTP to Blockscout and JSON-RPC endpoints |
 | rustls 0.23.46 | https://crates.io/crates/rustls | Apache-2.0 OR ISC OR MIT | TLS for reqwest, with the ring provider (no OpenSSL) |
 | serde 1.0.229 | https://crates.io/crates/serde | MIT OR Apache-2.0 | Reading and writing JSON |
-| serde_json 1.0.154 | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | JSON values and string escaping for canonical JSON |
+| serde_json 1.0.154 | https://crates.io/crates/serde_json | MIT OR Apache-2.0 | JSON values, string escaping and (through Ryu) the digits of numbers for canonical JSON. Its `float_roundtrip` feature reads decimals back to the same double |
 | sha2 0.11.1 | https://crates.io/crates/sha2 | MIT OR Apache-2.0 | SHA-512, which names every version (CNSA 2.0) |
 | sha3 0.12.0 | https://crates.io/crates/sha3 | MIT OR Apache-2.0 | keccak-256 where Ethereum requires it: addresses, transaction hashes, EIP-55 |
 | tokio 1.54.1 | https://crates.io/crates/tokio | MIT | The async runtime under axum and reqwest |
@@ -48,6 +48,9 @@ Direct dependencies only, pinned in `Cargo.toml`. Each was at least two weeks ol
 | Playwright `headless_shell` | https://playwright.dev | Apache-2.0 | Tests only: the viewer is driven headless, with no window (`tests/it/viewer.rs`) |
 | Howard Hinnant, chrono-compatible date algorithms | https://howardhinnant.github.io/date_algorithms.html | Public domain | `days_from_civil` and `civil_from_days` in `src/time.rs` |
 | RFC 3339 | https://www.rfc-editor.org/rfc/rfc3339 | IETF Trust | The time format in versions |
-| RFC 8785, JSON Canonicalization Scheme | https://www.rfc-editor.org/rfc/rfc8785 | IETF Trust | Canonical JSON's key order (UTF-16 code units) and escapes; its §3.2.2.2 and §3.2.3 examples are tests in `canon.rs` |
+| RFC 8785, JSON Canonicalization Scheme | https://www.rfc-editor.org/rfc/rfc8785 | IETF Trust | Canonical JSON's key order (UTF-16 code units), escapes and numbers. Its §3.2.2.2 and §3.2.3 examples and Appendix B's number samples are tests in `canon.rs` |
+| ECMA-262, Number::toString | https://tc39.es/ecma262/#sec-numeric-types-number-tostring | Ecma International | How canonical JSON writes a number (`es_number` in `canon.rs`), as RFC 8785 §3.2.2.3 requires. Checked once against V8 (Node 26, `String(x)`) for 623,499 doubles, none differing |
+| Ryu (Ulf Adams, PLDI 2018), the `ryu` crate under serde_json | https://github.com/dtolnay/ryu | Apache-2.0 OR BSL-1.0 | The shortest digits of a double, ties to even, which `es_number` lays out. It isn't a direct dependency |
+| JSON Graph Format, version 2 (jsongraph/json-graph-specification) | https://github.com/jsongraph/json-graph-specification | MIT | What `import jgf` reads: the v2 schema's graph, node and edge fields (`json-graph-schema_v2.json`). No code copied |
 | OCI image spec, digests | https://github.com/opencontainers/image-spec/blob/main/descriptor.md#digests | Apache-2.0 | The `sha512:<hex>` form of outside names, as Irie writes them |
 | Irie, `docs/proposals/zen.md` §4 and §9 (the owner's own) | https://github.com/irie-people/irie/blob/main/docs/proposals/zen.md | Apache-2.0 | The `irie-zen/1` export that `import irie-zen` reads, and `irie ctl zen export` and `log --json`; no code copied |

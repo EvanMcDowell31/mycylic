@@ -13,6 +13,7 @@ use crate::canon;
 use crate::chain;
 use crate::eth::{self, Address};
 use crate::graph::{self, Version};
+use crate::jgf;
 use crate::key::TestnetKey;
 use crate::network::{BASE_SEPOLIA, Network};
 use crate::rpc::Rpc;
@@ -30,6 +31,10 @@ usage:
   mycylic import irie-zen [- | FILE] [--name REF]
       Graph Irie's zen from `irie ctl zen export` (or an export on stdin, or in a file), checking
       every version's SHA-512 and parent. It stays on this Mac: a zen is private.
+  mycylic import jgf <FILE | -> [--title TEXT] [--name REF]
+      Graph a JSON Graph Format file (version 2), keeping every node's label and metadata and every
+      edge's relation, label and metadata. The ref defaults to the title in lower case. It stays
+      on this Mac: an imported graph is private.
   mycylic log [<ref>]
       List versions, newest first, with where each went on-chain.
   mycylic view [<ref>] [--out FILE.html] [--port N]
@@ -302,12 +307,43 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
 const IRIE_WAIT: Duration = Duration::from_secs(60);
 
 async fn import(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
-    let f = Flags::parse(args, &["name"], &[])?;
+    let f = Flags::parse(args, &["name", "title"], &[])?;
     f.at_most(2)?;
     match f.pos.first().map(String::as_str) {
-        Some("irie-zen") => {}
-        Some(other) => bail!("Mycylic imports irie-zen, Irie's zen, and not {other:?}"),
-        None => bail!("import needs to know what to import: irie-zen\n\n{USAGE}"),
+        Some("irie-zen") => import_zen(&f, env, out).await,
+        Some(jgf::KIND) => import_jgf(&f, env, out),
+        Some(other) => bail!(
+            "Mycylic imports irie-zen (Irie's zen) and jgf (a JSON Graph file), not {other:?}"
+        ),
+        None => bail!("import needs to know what to import: irie-zen or jgf\n\n{USAGE}"),
+    }
+}
+
+/// What a file holds, or stdin for `-`: at most `max` bytes and one more, so a reader can tell the
+/// input was too big.
+fn read_input(from: &str, env: &Env, what: &str, max: usize) -> Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if from == "-" {
+        let mut stdin = std::io::stdin();
+        if stdin.is_terminal() {
+            eprintln!("reading {what} from stdin (Ctrl-D ends it)");
+        }
+        (&mut stdin)
+            .take(max as u64 + 1)
+            .read_to_end(&mut bytes)
+            .context(|| format!("reading {what} from stdin"))?;
+        return Ok(bytes);
+    }
+    let path = env.cwd.join(from);
+    std::fs::File::open(&path)
+        .and_then(|f| f.take(max as u64 + 1).read_to_end(&mut bytes))
+        .context(|| format!("reading {}", path.display()))?;
+    Ok(bytes)
+}
+
+async fn import_zen(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
+    if f.val("title").is_some() {
+        bail!("--title names a JSON Graph import; a zen's graph needs none");
     }
     let name = f.val("name").unwrap_or(zen::REF);
     store::check_ref_name(name)?;
@@ -324,23 +360,7 @@ async fn import(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
             zen::check_head(&history, &head)?;
             history
         }
-        Some("-") => {
-            let mut stdin = std::io::stdin();
-            if stdin.is_terminal() {
-                eprintln!("reading an export from stdin (Ctrl-D ends it)");
-            }
-            let mut bytes = Vec::new();
-            (&mut stdin)
-                .take(zen::MAX_BYTES as u64 + 1)
-                .read_to_end(&mut bytes)
-                .context(|| "reading the export from stdin")?;
-            zen::read_export(&bytes)?
-        }
-        Some(file) => {
-            let path = env.cwd.join(file);
-            let bytes = std::fs::read(&path).context(|| format!("reading {}", path.display()))?;
-            zen::read_export(&bytes)?
-        }
+        Some(from) => zen::read_export(&read_input(from, env, "an export", zen::MAX_BYTES)?)?,
     };
     let newest = &history[history.len() - 1].name;
     let store = env.store();
@@ -390,6 +410,66 @@ async fn import(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
         .unwrap_or_default();
     writeln!(out, "version {hash} ({name}{after})")?;
     import_hints(out, name, newest)
+}
+
+/// Graphs a JSON Graph file under its title (or `--title`), in the ref the title names (or
+/// `--name`). The same file again changes nothing; a changed one follows the ref's last version.
+fn import_jgf(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
+    let from = f
+        .pos
+        .get(1)
+        .context(|| format!("import jgf needs a file, or - to read one from stdin\n\n{USAGE}"))?;
+    let file = jgf::read(&read_input(from, env, "a JSON Graph", jgf::MAX_BYTES)?)?;
+    let title = match f.val("title") {
+        Some(t) => jgf::check_title(t)?,
+        None => file.title(),
+    };
+    let name = match f.val("name") {
+        Some(n) => n.to_string(),
+        None => jgf::ref_for(&title),
+    };
+    store::check_ref_name(&name)?;
+    let store = env.store();
+    let parent = store.get_ref(&name)?;
+    let v = jgf::graph(&file, &title, parent.clone(), time::now_rfc3339())?;
+    if let Some(p) = &parent {
+        let old = store.get(p)?;
+        if old.source["kind"] != jgf::KIND {
+            bail!(
+                "{name} holds {}; import with another --name",
+                describe(&old)
+            );
+        }
+        if jgf::same(&old, &v)? {
+            store.set_head(&name)?;
+            writeln!(out, "{name} already holds this graph: nothing changed")?;
+            return jgf_hints(out, &name);
+        }
+    }
+    let hash = store.put(&v)?;
+    store.set_ref(&name, &hash)?;
+    store.set_head(&name)?;
+    writeln!(
+        out,
+        "{} · {} nodes · {} edges",
+        describe(&v),
+        v.nodes.len(),
+        v.edges.len()
+    )?;
+    let after = parent
+        .map(|p| format!(", after {}", &p[..10]))
+        .unwrap_or_default();
+    writeln!(out, "version {hash} ({name}{after})")?;
+    jgf_hints(out, &name)
+}
+
+fn jgf_hints(out: &mut dyn Write, name: &str) -> Result<()> {
+    writeln!(out, "  see it: mycylic view {name}")?;
+    writeln!(
+        out,
+        "  it stays on this Mac: an imported graph is private, so only its hash may go on-chain"
+    )?;
+    Ok(())
 }
 
 fn import_hints(out: &mut dyn Write, name: &str, newest: &str) -> Result<()> {
@@ -764,6 +844,8 @@ pub fn describe(v: &Version) -> String {
             "Irie's zen, {} versions, {} states",
             s["versions"], s["states"]
         )
+    } else if s["kind"] == jgf::KIND {
+        format!("{}, a JSON Graph file", s["title"].as_str().unwrap_or("?"))
     } else {
         "a graph".into()
     }

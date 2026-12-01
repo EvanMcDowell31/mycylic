@@ -167,7 +167,9 @@ impl Store {
             Some(s) => s.to_string(),
             None => match self.head()? {
                 Some(h) => h,
-                None => bail!("no graphs here yet: run `mycylic token <chain> <address>` first"),
+                None => bail!(
+                    "no graphs here yet: run `mycylic token <chain> <address>` or `mycylic import` first"
+                ),
             },
         };
         if is_hash(&spec) {

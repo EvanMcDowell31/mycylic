@@ -1,0 +1,55 @@
+{
+  "graph": {
+    "id": "made-up-valley",
+    "type": "test",
+    "label": "A made-up river valley",
+    "directed": true,
+    "metadata": {
+      "made": "2026-12-01",
+      "about": "Invented for Mycylic's tests: no real place, person or thing.",
+      "sources": ["https://example.org/valley", "https://example.org/valley/mills"]
+    },
+    "nodes": {
+      "river-alder": {"label": "River Alder", "metadata": {"kind": "river", "length_km": 41.7, "source_m": 312, "url": "https://example.org/alder"}},
+      "river-brook": {"label": "Brook Run", "metadata": {"kind": "river", "length_km": 9.25}},
+      "town-ashby": {"label": "Ashby", "metadata": {"kind": "town", "people": 4210, "founded": 1180, "coords": {"lat": 51.125, "lon": -1.5}, "aliases": ["Ashby-on-Alder", "Æsc"]}},
+      "town-brindle": {"label": "Brindle", "metadata": {"kind": "town", "people": 880, "market": true}},
+      "town-coldwater": {"label": "Coldwater", "metadata": {"kind": "town", "people": 15030, "note": null}},
+      "town-dunmere": {"label": "Dunmere", "metadata": {"kind": "town", "people": 302, "share_of_valley": 0.015}},
+      "mill-old": {"label": "The Old Mill", "metadata": {"kind": "mill", "wheel_m": 4.8, "working": false}},
+      "mill-new": {"label": "New Mill \"Lark\"", "metadata": {"kind": "mill", "wheel_m": 6.25, "working": true}},
+      "bridge-stone": {"label": "Stone Bridge", "metadata": {"kind": "bridge", "span_m": 22.5, "toll": false}},
+      "bridge-iron": {"label": "Iron Bridge", "metadata": {"kind": "bridge", "span_m": 38.0, "toll": true, "toll_pence": 5}},
+      "road-high": {"label": "High Road", "metadata": {"kind": "road", "length_km": 18.4}},
+      "road-mill": {"label": "Mill Lane", "metadata": {"kind": "road", "length_km": 2.06}},
+      "weir": {"label": "Weir </script><b>&amp;", "metadata": {"kind": "weir", "drop_m": 1.125}},
+      "spring": {"metadata": {"kind": "spring"}}
+    },
+    "edges": [
+      {"source": "spring", "target": "river-brook", "relation": "feeds", "metadata": {}},
+      {"source": "river-brook", "target": "river-alder", "relation": "feeds", "metadata": {"at_km": 12.5}},
+      {"source": "town-ashby", "target": "river-alder", "relation": "on", "metadata": {"at_km": 3}},
+      {"source": "town-brindle", "target": "river-alder", "relation": "on", "metadata": {"at_km": 11.75}},
+      {"source": "town-coldwater", "target": "river-alder", "relation": "on", "metadata": {"at_km": 30}},
+      {"source": "town-dunmere", "target": "river-brook", "relation": "on", "metadata": {"at_km": 4.5}},
+      {"source": "town-brindle", "target": "town-ashby", "relation": "downstream-of", "metadata": {"km": 8.75}},
+      {"source": "town-coldwater", "target": "town-brindle", "relation": "downstream-of", "metadata": {"km": 18.25}},
+      {"source": "mill-old", "target": "river-alder", "relation": "powered-by", "metadata": {"since": 1704}},
+      {"source": "mill-new", "target": "river-alder", "relation": "powered-by", "metadata": {"since": 1911, "kw": 42.5}},
+      {"source": "mill-new", "target": "mill-old", "relation": "replaced", "label": "in 1911", "metadata": {"year": 1911}},
+      {"source": "mill-new", "target": "mill-old", "relation": "replaced", "metadata": {"year": 1912, "note": "the last stones moved"}},
+      {"source": "mill-old", "target": "town-brindle", "relation": "in", "metadata": {}},
+      {"source": "mill-new", "target": "town-brindle", "relation": "in"},
+      {"source": "bridge-stone", "target": "river-alder", "relation": "crosses", "metadata": {"at_km": 3.1}},
+      {"source": "bridge-iron", "target": "river-alder", "relation": "crosses", "metadata": {"at_km": 29.6}},
+      {"source": "road-high", "target": "bridge-stone", "relation": "uses", "metadata": {}},
+      {"source": "road-high", "target": "bridge-iron", "relation": "uses", "metadata": {}},
+      {"source": "road-high", "target": "town-ashby", "relation": "joins", "metadata": {"km": 0}},
+      {"source": "road-high", "target": "town-coldwater", "relation": "joins", "metadata": {"km": 18.4}},
+      {"source": "road-mill", "target": "mill-new", "relation": "joins"},
+      {"source": "road-mill", "target": "town-brindle", "relation": "joins", "label": "from the square"},
+      {"source": "weir", "target": "river-alder", "relation": "holds", "metadata": {"at_km": 11.5, "built": 1650}},
+      {"source": "weir", "target": "weir", "metadata": {"note": "a loop, kept as given"}}
+    ]
+  }
+}

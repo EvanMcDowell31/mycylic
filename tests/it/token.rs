@@ -283,7 +283,7 @@ async fn graphs_a_token_on_base_from_the_rpc() {
     assert!(node(6).unwrap().balance.is_none(), "not among the top five");
     // No log carried a time, so they came from the blocks: 1_700_000_000 + 2 s a block.
     let e = &v.edges[0];
-    let t = mycylic::time::parse_rfc3339(&e.first).unwrap();
+    let t = mycylic::time::parse_rfc3339(e.first.as_deref().unwrap()).unwrap();
     assert_eq!((t - 1_700_000_000) % 2, 0);
     assert!(v.edges.iter().all(|e| e.first <= e.last));
 }

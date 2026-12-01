@@ -273,6 +273,7 @@ pub fn graph(history: &[ZenVersion], parent: Option<String>) -> Result<Version> 
                 versions: st.versions.clone(),
                 kept: Some(st.kept),
                 settings: Some(st.settings.clone()),
+                metadata: None,
             }
         })
         .collect();
@@ -290,11 +291,14 @@ pub fn graph(history: &[ZenVersion], parent: Option<String>) -> Result<Version> 
             from: from.to_string(),
             to: to.to_string(),
             kind: EdgeKind::Step,
-            count: list.len() as u64,
+            count: Some(list.len() as u64),
             total: None,
-            first: list[0].created.clone(),
-            last: list[list.len() - 1].created.clone(),
+            first: Some(list[0].created.clone()),
+            last: Some(list[list.len() - 1].created.clone()),
             steps: list,
+            relation: None,
+            label: None,
+            metadata: None,
         })
         .collect();
 
@@ -502,7 +506,7 @@ mod tests {
         let ties: Vec<(&str, &str, u64)> = v
             .edges
             .iter()
-            .map(|e| (e.from.as_str(), e.to.as_str(), e.count))
+            .map(|e| (e.from.as_str(), e.to.as_str(), e.count.unwrap_or(0)))
             .collect();
         assert_eq!(ties.len(), 5);
         for t in [
@@ -517,8 +521,8 @@ mod tests {
         let back = v.edges.iter().find(|e| e.from == S3 && e.to == S2).unwrap();
         assert_eq!(back.steps[0].why, "Back to fcfd5a…");
         assert_eq!(
-            (back.first.as_str(), back.last.as_str()),
-            ("2026-11-17T21:30:00Z", "2026-11-20T10:00:00Z")
+            (back.first.as_deref(), back.last.as_deref()),
+            (Some("2026-11-17T21:30:00Z"), Some("2026-11-20T10:00:00Z"))
         );
 
         // The same history makes the same graph, and it reads back from its own bytes.

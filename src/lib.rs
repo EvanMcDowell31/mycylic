@@ -10,6 +10,7 @@ mod error;
 pub mod eth;
 pub mod graph;
 pub mod http;
+pub mod jgf;
 pub mod key;
 pub mod network;
 pub mod num;

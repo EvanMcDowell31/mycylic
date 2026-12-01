@@ -1,13 +1,16 @@
 //! The graph format, version 2: what a version holds, and how its bytes and its hash are made.
 //!
 //! A version is canonical JSON (see [`crate::canon`]) with nodes sorted by `id` and edges by
-//! `(from, to, kind)`. Its name is SHA-512 of those bytes (CNSA 2.0). Anything learned after hashing, such
-//! as the transaction that carries it or the ref that points at it, lives beside it in the store.
+//! `(from, to, kind, relation, label)`, then by their metadata. Its name is SHA-512 of those bytes
+//! (CNSA 2.0). Anything learned after hashing, such as the transaction that carries it or the ref that
+//! points at it, lives beside it in the store.
 //!
-//! Two kinds of graph use it so far:
+//! Three kinds of graph use it so far:
 //! - **A token** ([`token_graph`]): accounts and contracts as nodes, transfers as edges.
 //! - **A history of versions kept elsewhere**, such as Irie's zen ([`crate::zen`]): each state the
 //!   thing has been in is a node, and each step from one state to the next is an edge.
+//! - **A graph read from a file**, such as a JSON Graph ([`crate::jgf`]): its nodes are items and its
+//!   edges are links, each keeping what the file says about it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -42,6 +45,8 @@ pub enum Kind {
     Token,
     /// One state of a history kept elsewhere: its id is the `sha512:` digest of its `settings`.
     State,
+    /// A node of a graph read from a file: its own kind, if it has one, is in its `metadata`.
+    Item,
 }
 
 /// A version in a history kept elsewhere, as that history names it.
@@ -83,12 +88,17 @@ pub struct Node {
     /// For a state: the settings it stands for, whose canonical bytes hash to its id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<Value>,
+    /// For an item: everything the file says about it, as it says it (an object).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 /// Kept in alphabetical order, so sorting by the enum sorts by its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EdgeKind {
+    /// A tie in a graph read from a file, such as `made-by`: see `relation`.
+    Link,
     /// From one state to the next: the versions that made that change.
     Step,
     Transfer,
@@ -100,17 +110,29 @@ pub struct Edge {
     pub from: String,
     pub to: String,
     pub kind: EdgeKind,
-    /// How many transfers or steps this edge stands for.
-    pub count: u64,
+    /// How many transfers or steps this edge stands for; a link has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u64>,
     /// For transfers: the sum moved, in base units, as a decimal string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub total: Option<String>,
-    /// The first and last of those transfers or steps, RFC 3339 in UTC.
-    pub first: String,
-    pub last: String,
+    /// The first and last of those transfers or steps, RFC 3339 in UTC; a link has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last: Option<String>,
     /// For steps: the versions that took it, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Entry>,
+    /// For a link: what the file calls the tie, such as `made-by`, if it names one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relation: Option<String>,
+    /// For a link: its label, if the file gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    /// For a link: everything the file says about it, as it says it (an object).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<Value>,
 }
 
 impl Version {
@@ -122,8 +144,17 @@ impl Version {
             n.tags.dedup();
         }
         v.nodes.sort_by(|a, b| a.id.cmp(&b.id));
-        v.edges
-            .sort_by(|a, b| (&a.from, &a.to, a.kind).cmp(&(&b.from, &b.to, b.kind)));
+        // Links in a file can share their ends, relation and label, so their metadata decides.
+        let meta = |e: &Edge| {
+            e.metadata
+                .as_ref()
+                .map(|m| canon::to_vec(m).unwrap_or_default())
+        };
+        v.edges.sort_by(|a, b| {
+            (&a.from, &a.to, a.kind, &a.relation, &a.label)
+                .cmp(&(&b.from, &b.to, b.kind, &b.relation, &b.label))
+                .then_with(|| meta(a).cmp(&meta(b)))
+        });
         canon::to_vec(&v)
     }
 
@@ -164,6 +195,9 @@ impl Version {
         }
         let mut ids = BTreeSet::new();
         for n in &self.nodes {
+            if n.id.is_empty() {
+                bail!("a node has an empty id");
+            }
             if !ids.insert(n.id.as_str()) {
                 bail!("node {} appears twice", n.id);
             }
@@ -189,24 +223,75 @@ impl Version {
                     bail!("state {} lists no versions", n.id);
                 }
             }
+            if n.kind == Kind::Item {
+                let plain = n.balance.is_none()
+                    && n.share.is_none()
+                    && n.versions.is_empty()
+                    && n.kept.is_none()
+                    && n.settings.is_none();
+                if !plain {
+                    bail!(
+                        "item {} has a balance, share or settings, which only accounts and states have",
+                        n.id
+                    );
+                }
+                if n.metadata.as_ref().is_some_and(|m| !m.is_object()) {
+                    bail!("item {} has metadata that isn't an object", n.id);
+                }
+            } else if n.metadata.is_some() {
+                bail!("node {} has metadata, which only items have", n.id);
+            }
             check_entries(&n.id, &n.versions)?;
         }
         for e in &self.edges {
             if !ids.contains(e.from.as_str()) || !ids.contains(e.to.as_str()) {
                 bail!("edge {} → {} names a node that isn't there", e.from, e.to);
             }
-            let ok = e.count > 0
+            if e.kind == EdgeKind::Link {
+                let plain = e.count.is_none()
+                    && e.total.is_none()
+                    && e.first.is_none()
+                    && e.last.is_none()
+                    && e.steps.is_empty();
+                if !plain {
+                    bail!(
+                        "link {} → {} has a count, total, time or steps, which only transfers and steps have",
+                        e.from,
+                        e.to
+                    );
+                }
+                if e.metadata.as_ref().is_some_and(|m| !m.is_object()) {
+                    bail!(
+                        "link {} → {} has metadata that isn't an object",
+                        e.from,
+                        e.to
+                    );
+                }
+                continue;
+            }
+            if e.relation.is_some() || e.label.is_some() || e.metadata.is_some() {
+                bail!(
+                    "edge {} → {} has a relation, label or metadata, which only links have",
+                    e.from,
+                    e.to
+                );
+            }
+            let ok = e.count.is_some_and(|c| c > 0)
                 && match e.kind {
                     EdgeKind::Transfer => {
                         e.steps.is_empty() && e.total.as_deref().is_some_and(num::is_canonical)
                     }
-                    EdgeKind::Step => e.total.is_none() && e.count == e.steps.len() as u64,
+                    EdgeKind::Step => e.total.is_none() && e.count == Some(e.steps.len() as u64),
+                    EdgeKind::Link => false,
                 };
             if !ok {
                 bail!("edge {} → {} has a bad count, total or steps", e.from, e.to);
             }
             check_entries(&format!("edge {} → {}", e.from, e.to), &e.steps)?;
             for t in [&e.first, &e.last] {
+                let Some(t) = t else {
+                    bail!("edge {} → {} has no first or last time", e.from, e.to);
+                };
                 if time::normalize(t).as_deref() != Some(t.as_str()) {
                     bail!(
                         "edge {} → {} has time {t:?}, not RFC 3339 in UTC",
@@ -452,6 +537,7 @@ pub fn token_graph(d: &TokenData, parent: Option<String>, created: String) -> Re
                 versions: Vec::new(),
                 kept: None,
                 settings: None,
+                metadata: None,
             }
         })
         .collect();
@@ -462,11 +548,14 @@ pub fn token_graph(d: &TokenData, parent: Option<String>, created: String) -> Re
             from: id(&from),
             to: id(&to),
             kind: EdgeKind::Transfer,
-            count: e.count,
+            count: Some(e.count),
             total: Some(e.total),
-            first: time::rfc3339(e.first),
-            last: time::rfc3339(e.last),
+            first: Some(time::rfc3339(e.first)),
+            last: Some(time::rfc3339(e.last)),
             steps: Vec::new(),
+            relation: None,
+            label: None,
+            metadata: None,
         })
         .collect();
 
@@ -618,14 +707,14 @@ mod tests {
             (
                 e.count,
                 e.total.as_deref(),
-                e.first.as_str(),
-                e.last.as_str()
+                e.first.as_deref(),
+                e.last.as_deref()
             ),
             (
-                2,
+                Some(2),
                 Some("12"),
-                "2023-11-14T22:13:20Z",
-                "2023-11-14T22:15:00Z"
+                Some("2023-11-14T22:13:20Z"),
+                Some("2023-11-14T22:15:00Z")
             )
         );
         assert_eq!(
@@ -675,6 +764,7 @@ mod tests {
                     versions: vec![],
                     kept: None,
                     settings: None,
+                    metadata: None,
                 },
                 Node {
                     id: "eth:0x01".into(),
@@ -686,17 +776,21 @@ mod tests {
                     versions: vec![],
                     kept: None,
                     settings: None,
+                    metadata: None,
                 },
             ],
             edges: vec![Edge {
                 from: "eth:0x01".into(),
                 to: "eth:0x02".into(),
                 kind: EdgeKind::Transfer,
-                count: 1,
+                count: Some(1),
                 total: Some("5".into()),
-                first: "2026-11-21T00:00:00Z".into(),
-                last: "2026-11-21T00:00:00Z".into(),
+                first: Some("2026-11-21T00:00:00Z".into()),
+                last: Some("2026-11-21T00:00:00Z".into()),
                 steps: vec![],
+                relation: None,
+                label: None,
+                metadata: None,
             }],
         };
         let bytes = v.canonical().unwrap();
