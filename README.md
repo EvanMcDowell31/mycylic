@@ -26,4 +26,11 @@ mycylic import jgf graph.json --title "My graph"   # refuses the whole file rath
 mycylic view                                        # pick a node, then walk its ties
 ```
 
+Import a changed file again and the same graph gets a new version, kept as only what changed. A tool that keeps a file up to date can import it after each change, and `--keep-head` leaves what `mycylic view` opens alone:
+
+```sh
+mycylic import jgf notes.json --name notes --keep-head   # a new version, if the file changed
+mycylic log notes                                        # each version, with what it changed
+```
+
 Every version is canonical JSON (RFC 8785) named by its SHA-512 hash and linked to its parent, like a git commit. See `docs/PLAN.md` for the format, the on-chain layout and where M1 stands.

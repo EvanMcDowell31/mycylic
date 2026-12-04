@@ -35,6 +35,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - The format belongs to Irie. Read only what `irie ctl zen export` and `irie ctl zen log --json` print, never Irie's files, and ask Irie for anything more.
   - A zen is private: its graph stays in `.mycylic/`, and only hashes of it go on-chain.
 - **Graphs from files (owner, 1 Dec).** `mycylic import jgf FILE --title TEXT` loads a JSON Graph Format (v2) file, keeping every label, kind, relation and metadata, and refusing the whole file rather than drop anything. An imported graph is private (`source.private`), so only its hash may go on-chain. The owner's "Local models vs Claude (1 Dec 2026)" (`~/Library/Mobile Documents/com~apple~CloudDocs/Model Map/model-graph.json`) is in the repo's `.mycylic/` under the ref `local-models-vs-claude-1-dec-2026`. Read that file; never change it.
+- **The main brain graph (owner, 4 Dec).** "just keep adding things to a main brain graph": `~/Documents/Brain/brain.json`, built by the brain skill's `brain.py`, is the graph `brain` in the repo's `.mycylic/`, and `HEAD`. Each brain build imports it again with `target/release/mycylic ... --keep-head`, so every change is a new version, kept as only what changed. It's private like any imported graph: never published or anchored, and tests never use it. Read `~/Documents/Brain`; never change it from here (brain.py owns it).
 - **Anchoring an outside hash** (`mycylic anchor`, built 21 Nov) is opt-in and hash-only. Its first user is zen's newest version, then Irie's sidebar chain (Irie's `docs/proposals/local-chain.md`). Irie never signs: the owner runs the command.
 - **Rust**, per the owner's rule for everything new (the rust-stack skill).
 - **Licence: not decided yet.** Canopy uses FSL-1.1-ALv2. Ask when the repo first goes to GitHub.
@@ -54,7 +55,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
 
 ## Stack
 
-- Rust stable, edition 2024, through Homebrew's rustup: cargo isn't on PATH by default, so run `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"` first. The gates before each commit are `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
+- Rust stable (1.89 or later, for `File::try_lock`), edition 2024, through Homebrew's rustup: cargo isn't on PATH by default, so run `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"` first. The gates before each commit are `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`.
 - Few crates, each earning its place:
   - `tokio` and `axum` for the local viewer server
   - `reqwest` with rustls (see the rust-stack gotchas)
@@ -66,7 +67,7 @@ The plan for M1 is in `docs/PLAN.md`. The 15 Nov brief in iCloud Research ("Micy
   - `getrandom` for the testnet key
 - RLP and EIP-1559 encoding are written by hand (`src/rlp.rs`, `src/tx.rs`) and checked against published vectors: EIP-155's example, wallet-core's signed EIP-1559 transaction, go-ethereum's Clef sample.
 - The viewer is one self-contained HTML page, like markets-tree's `index.html`: vanilla JS, no build step, using the fluid traversal ways from the fluid-graph-navigation skill.
-- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` or `import` run moved), `anchors/<hash>.json` (on-chain transactions, recorded beside a version) and `anchors/outside/<hex>.json` (outside hashes put on-chain by `mycylic anchor`).
+- Store graphs in `.mycylic/` in the working directory: `objects/<hash>.json` (canonical bytes, hash-checked on read), `objects/<hash>.delta.json` (a version kept as only what changed from its parent, rebuilt and hash-checked on read), `refs/<name>`, `HEAD` (the ref the last `token` or `import` run moved, unless `--keep-head`), `lock` (one writer at a time), `anchors/<hash>.json` (on-chain transactions, recorded beside a version) and `anchors/outside/<hex>.json` (outside hashes put on-chain by `mycylic anchor`).
 - Canonical JSON is RFC 8785 with every number within ±2^53 (`src/canon.rs`). Decimals are written as ECMAScript writes them (Ryu's digits, ties to even), checked against RFC 8785's Appendix B and V8. Irie's zen versions keep to whole numbers, and the zen reader checks that itself.
 
 ## Commands
@@ -79,14 +80,15 @@ Start with `export PATH="/opt/homebrew/opt/rustup/bin:$HOME/.cargo/bin:$PATH"`.
 - **The CLI** (`target/debug/mycylic`; `mycylic help` lists everything):
   - `mycylic token eth 0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984`: graph UNI. Use `--transfers N`, `--holders N`, `--name REF`. On Base, `mycylic token base ADDRESS` reads PublicNode, then 1RPC.
   - `mycylic import irie-zen`: graph Irie's zen from `irie ctl zen export` (or `-` for stdin, or a file), under the ref `irie-zen`.
-  - `mycylic import jgf FILE --title TEXT`: graph a JSON Graph file (or `-` for stdin), under the title's slug (or `--name REF`). The same file again changes nothing.
-  - `mycylic log`: versions, newest first.
+  - `mycylic import jgf FILE --title TEXT`: graph a JSON Graph file (or `-` for stdin), under the title's slug (or `--name REF`). The same file again changes nothing; a changed one becomes a new version, kept as only what changed. `--keep-head` (on both imports) leaves `HEAD` alone.
+  - `mycylic log`: versions, newest first, with what each changed.
   - `mycylic view`: http://127.0.0.1:6929/, this Mac only. `--out graph.html` writes the page instead.
   - `mycylic address`: the testnet address, `0xa692FFF5f2AdFEAC7A855320d6C529683ba1E305`. The key is in `~/.config/mycylic/testnet.key`.
   - `mycylic publish [REF]`: puts the version on Base Sepolia. Add `--hash-only` for private or big graphs (a private one goes only that way).
   - `mycylic anchor sha512:HEX`: puts another tool's SHA-512 name on Base Sepolia, the hash and nothing else, such as zen's newest version (the import prints the command).
   - `mycylic fetch TX`: rebuilds a version from the chain alone, or names the outside hash an anchor carries.
   - `mycylic verify [REF | sha512:HEX]`: checks the recorded transactions.
+- **The brain's Mycylic** is `target/release/mycylic`: the brain's builds run it, so rebuild it (`CARGO_BUILD_JOBS=4 nice -n 10 cargo build --release`) to bring a change to the brain. `~/Documents/Brain/mycylic.log` says how each hand-over went.
 - **Test endpoints:** `--api URL` (Blockscout) and `--rpc URL` (JSON-RPC) point any command at a fake or another node. `MYCYLIC_CONFIG_DIR` moves the key's folder. `IRIE_BIN` picks the Irie that `import irie-zen` runs.
 
 ## What waits on the owner

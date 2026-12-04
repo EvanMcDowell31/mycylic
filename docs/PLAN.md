@@ -7,6 +7,7 @@
 - **Built and tested:** every command below works. 63 unit and 25 integration tests pass with clippy `-D warnings` clean. The tests run against a fake Blockscout, a strict fake node and a fake Irie, and include the viewer driven headless at desktop and phone sizes, for a token and for a zen.
 - **Also built (21 Nov):** `mycylic import irie-zen`, which graphs Irie's zen, and `mycylic anchor`, which puts another tool's SHA-512 name on-chain and nothing else (both below).
 - **Also built (1 Dec):** `mycylic import jgf`, which graphs a JSON Graph file and keeps all of it, and the viewer's way of walking one (below). The owner's "Local models vs Claude (1 Dec 2026)" is in the repo's store as `local-models-vs-claude-1-dec-2026`: 93 nodes, 262 edges, `0xc3d91358…cfa668d5`. Tests: 71 unit and 31 integration.
+- **Also built (4 Dec):** the owner's main brain graph, `~/Documents/Brain/brain.json`, is the graph `brain` and `HEAD`, and keeps itself in step: each brain build imports it again, and a changed file becomes a new version kept as only what changed (below). Tests: 81 unit and 33 integration.
 - **Live:**
   - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
   - **The repo's own store:** UNI is in `.mycylic/` (gitignored) as `eth-uni`, regraphed after the switch to SHA-512 names: `0xae8d62af…aaa7f43a`, 236 nodes, 264 edges.
@@ -21,9 +22,9 @@
 | Command | What it does |
 |---|---|
 | `mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]` | `chain` is `eth` or `base`. Ethereum comes from Blockscout; Base from PublicNode, then 1RPC. Fetches the token, its holders and its latest N transfers (defaults 500 and 50). Builds the graph, saves a version whose parent is the ref's last one, and moves the ref and `HEAD`. The ref defaults to `<chain>-<symbol>`, such as `eth-uni`. |
-| `mycylic import irie-zen [- \| FILE] [--name REF]` | Graphs Irie's zen: runs `irie ctl zen log -n 1 --json` and `irie ctl zen export`, or reads an export on stdin (`-`) or from a file. Checks every version, then saves the graph under `irie-zen` and moves `HEAD`. It stays on this Mac. |
-| `mycylic import jgf <FILE \| -> [--title TEXT] [--name REF]` | Graphs a JSON Graph Format (version 2) file, keeping every node's label and metadata and every edge's relation, label and metadata. The ref is the title's slug, and the title is the graph's label unless `--title` says otherwise. It stays on this Mac. |
-| `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, the parent, and each on-chain anchor with its explorer link. |
+| `mycylic import irie-zen [- \| FILE] [--name REF] [--keep-head]` | Graphs Irie's zen: runs `irie ctl zen log -n 1 --json` and `irie ctl zen export`, or reads an export on stdin (`-`) or from a file. Checks every version, then saves the graph under `irie-zen` and moves `HEAD`. It stays on this Mac. |
+| `mycylic import jgf <FILE \| -> [--title TEXT] [--name REF] [--keep-head]` | Graphs a JSON Graph Format (version 2) file, keeping every node's label and metadata and every edge's relation, label and metadata. The ref is the title's slug, and the title is the graph's label unless `--title` says otherwise. A changed file imported again gives the same graph a new version, kept as only what changed, and says what changed. It stays on this Mac. |
+| `mycylic log [<ref>]` | Versions, newest first: hash, time, node and edge counts, what it graphs, what it changed, the parent, and each on-chain anchor with its explorer link. |
 | `mycylic view [<ref>] [--out FILE.html] [--port N]` | Serves the viewer on `127.0.0.1:6929`. Each load reads the ref again, so a new `token` run shows on reload, and `/v/<hash>` shows any version. `--out` writes one self-contained page instead. |
 | `mycylic publish [<ref>] [--network base-sepolia] [--hash-only] [--again]` | Puts the version on-chain and records the transactions beside it. It skips a version already published in that mode unless you pass `--again`. A private graph, such as a zen, goes only with `--hash-only`. |
 | `mycylic anchor <sha512:HEX> [--network base-sepolia] [--again]` | Puts another tool's SHA-512 name on-chain, the hash and nothing else, and records it in `.mycylic/anchors/outside/`. |
@@ -34,6 +35,7 @@
 - A `<ref>` is a ref name, a full hash, or `0x` with at least six hex digits.
 - Without one, a command uses `HEAD`.
 - `--api URL` and `--rpc URL` point a command at another endpoint or a test fake.
+- `--keep-head` makes an import leave `HEAD` alone, for an import another tool runs to keep a graph in step, such as the brain's build.
 
 ## Graph format, version 2
 
@@ -65,7 +67,7 @@
   - `holders.basis` is `top`, the explorer's ranking.
   - On Base it's `seen`: the largest balances among the addresses in the fetched transfers.
 - **The version hash** is SHA-512 of the canonical bytes, as `0x` and 128 hex digits (CNSA 2.0; checked against FIPS 180-2's vectors). A test pins one hash and checks that shuffled input gives the same bytes. Version 1 named versions by keccak-256. It was never published, and stores of it are no longer read.
-- **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. Beside it are `refs/<name>`, `HEAD` (the ref the last `token` or `import` moved) and `anchors/<hash>.json`, which hold what was learned after hashing, and `anchors/outside/<hex>.json` for outside hashes.
+- **The store:** `.mycylic/objects/<hash>.json` holds the canonical bytes and is hash-checked on every read. A version whose parent is in the store is usually kept as `objects/<hash>.delta.json` instead, only what changed (see the brain graph below). Reading one rebuilds the version and checks its hash, so a version's name and bytes are the same either way. Beside them are `refs/<name>`, `HEAD` (the ref the last `token` or `import` moved), `lock` (one writer at a time), `anchors/<hash>.json`, which hold what was learned after hashing, and `anchors/outside/<hex>.json` for outside hashes.
 
 ## On-chain encoding, format 2
 
@@ -104,7 +106,7 @@
   - Node area follows share of supply, and edge width the log of the total moved.
   - Contracts are squares. Exchanges, the token and mint/burn addresses have their own marks, and accounts flagged as scams are dimmed.
   - Transfers bend to their right with a middle arrow, so A→B and B→A stay apart.
-- **Panel:** for an account: balance, share, sent and received, the time seen, its counterparties, and an explorer link. With no pick, the overview: token facts, the largest holders, this version, its anchors and earlier versions. A badge says whether the version is on-chain.
+- **Panel:** for an account: balance, share, sent and received, the time seen, its counterparties, and an explorer link. With no pick, the overview: token facts, the largest holders, this version, its anchors and the newest 30 versions, each with what it changed. A badge says whether the version is on-chain.
 - **A JSON Graph:** each node is a dot sized by its ties.
   - The three rarest kinds take green, violet and magenta, which pass the dataviz checks for all pairs in both modes. The rest are neutral, told apart by shape (dot, square, diamond, triangle), and past seven kinds the rest are "other kinds".
   - Picking shows the metadata, then the ties grouped by relation and direction, sorted by their first numeric field (such as a gap). Each row walks to the other end. The map names the pick's ties where there is room.
@@ -114,7 +116,7 @@
 
 ## Tests
 
-- **Unit:** canonical JSON and hash stability (RFC 8785's examples), SHA-512 (FIPS 180-2's examples), RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store, the key's file modes, and the refusal to sign for mainnet.
+- **Unit:** canonical JSON and hash stability (RFC 8785's examples), SHA-512 (FIPS 180-2's examples), RLP (ethereum.org's examples), keccak and EIP-55 vectors, and signing (EIP-155, wallet-core, go-ethereum's Clef sample, and a malleated high-S twin). Also decimals, time, calldata layout and chunking, the store (deltas, a damaged delta, one writer at a time), diffs, the key's file modes, and the refusal to sign for mainnet.
 - **Integration, one binary (`tests/it/`):**
   - **Fake Blockscout:** real `next_page_params` shapes, and every User-Agent checked to be `mycylic/0.1`.
   - **Fake node:** decodes every raw transaction and recovers its sender. It checks chain id, nonce, size, gas and funds, then mines it.
@@ -122,9 +124,9 @@
   - **Refusals:** a node claiming chain 8453, an empty key, and a node that lies about a chunk.
   - **Token runs:** on both chains, including a node that refuses wide log ranges and an NFT.
   - **Irie's zen:** a made-up seven-version zen (`tests/it/fixtures/`, written by `make-irie-zen.sh`, whose names come from `shasum -a 512`, not Mycylic). It is imported from a file, from stdin through the real binary, and from a fake Irie. Tests cover a broken chain refused whole with the line named, an export cut short, Irie failing, re-imports, and a zen that goes on-chain only as a hash.
-  - **JSON Graph files:** a made-up valley (`tests/it/fixtures/json-graph.json`): 14 nodes and 24 edges with decimals, nesting, `null`, a node with no label, links side by side, a loop, and a label holding `</script>`. Every label, relation and metadata value comes back. The same file again changes nothing, a changed one follows the last version, and stdin works through the real binary. Each refusal names its place: a missing node, a key twice in one object, several graphs, hyperedges, an edge's own id. Publishing whole is refused, and `--hash-only` sends the header alone. A pinned hash was rebuilt separately in Python.
+  - **JSON Graph files:** a made-up valley (`tests/it/fixtures/json-graph.json`): 14 nodes and 24 edges with decimals, nesting, `null`, a node with no label, links side by side, a loop, and a label holding `</script>`. Every label, relation and metadata value comes back. The same file again changes nothing. A changed one follows the last version, kept as a delta, and the output and `log` say what changed. `--keep-head` leaves `HEAD` alone. Six imports run at once through the real binary all land, one after another; without the lock they lose versions every time. Stdin works through the real binary. Each refusal names its place: a missing node, a key twice in one object, several graphs, hyperedges, an edge's own id. Publishing whole is refused, and `--hash-only` sends the header alone. A pinned hash was rebuilt separately in Python.
   - **Anchors:** the calldata is the header and the hash, nothing else. `verify` and `fetch` read it back. Malformed names, mainnets, a node on another chain and an empty key are refused.
-  - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes, for a token (before and after publishing) and for a zen (before and after anchoring its head). The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors. For a zen it also checks the accent colour, the settings, versions and whys in the panel, and the badge.
+  - **Viewer:** served on 127.0.0.1, written with `--out`, and a self-test in `headless_shell` at two sizes, for a token (before and after publishing), for a zen (before and after anchoring its head) and for a JSON Graph (two versions, so the overview says what changed). The self-test clicks, uses the keys, steps back and forward, scrolls, pinches, drags, finds, survives a reload, sweeps the whole zoom range, and requires the page to raise no errors. For a zen it also checks the accent colour, the settings, versions and whys in the panel, and the badge.
 
 ## Done when
 
@@ -197,6 +199,21 @@ The owner asked on 1 Dec to load a graph made elsewhere ("Local models vs Claude
 - **Again:** the same file and title change nothing, and a changed file follows the ref's last version. The version records the file's SHA-512, never its path, which would name the account.
 - **Private:** an imported graph may hold anything, so `publish` sends only its hash (`--hash-only`).
 - **The first one:** the owner's model map, 93 nodes and 262 edges, with all 56 decimals kept as numbers. A walk down `below` from Claude Opus 5.5 reaches Sonnet 5.5, then Haiku 5.5 and Kimi K3.1 Pro, then 26 more models below Haiku. The iCloud file was only read.
+
+## The main brain graph (built 2026-12-04)
+
+The owner's ask of 4 Dec: "just keep adding things to a main brain graph." That graph is `~/Documents/Brain/brain.json`, a JSON Graph file that the brain skill's `brain.py` builds from parts that Irie's sessions and the video-lessons listener add to. Here it's the graph `brain`, and `HEAD`.
+
+- **Every change, a version.** Each brain build ends by running `target/release/mycylic import jgf ~/Documents/Brain/brain.json --name brain --title Brain --keep-head` in this folder. It skips that when `~/Documents/Brain/.mycylic-took` says Mycylic already holds that text. The build waits at most 10 s and goes on whatever happens; `~/Documents/Brain/mycylic.log` says what did, and the next build catches up. brain.py's test checks this against a stand-in Mycylic that fails, hangs or is missing, and a test brain never reaches this store.
+- **Only what changed.** A delta holds the nodes and edges a version puts and drops against its parent, and its `depth` from a whole version. A version is kept whole instead after 32 deltas in a row, when its delta would be over half the whole, or when its parent can't be read. Each delta is applied and checked against the version's hash before it's written.
+- **One writer at a time.** `token` and both imports hold `.mycylic/lock` (std's `File::try_lock`, so `rust-version` is 1.89) while they read a ref, save a version and move the ref, and they wait up to 10 s for it. Fetching from a chain or from Irie happens before the lock, and `import jgf` reads its file under it, so imports run at once never lose a version.
+- **What changed** shows in the import's output, in `mycylic log` and in the viewer's Versions list (the newest 30), such as "1 node added, 7 changed; 2 edges added". Reading the history walks back only as far as it lists.
+- **Released as `target/release/mycylic`.** Brain builds run it, never a debug build, which another session may be in the middle of. Rebuild it with `cargo build --release` to bring a change to the brain.
+- **Measured (4 Dec):**
+  - On a copy of the brain (290 nodes, 190 kB), 40 one-node changes took 528 kB rather than 7.8 MB whole. A one-node delta is about 750 bytes.
+  - The release build imports a change to the 315-node brain in 36 ms, and one with no change in 24 ms.
+  - By 09:10 the repo's store held 27 versions of the brain in 440 kB, counting UNI's and the model map's objects.
+- **Checked headless on the real brain** (315 nodes, 518 ties): the viewer's self-test held all 42 checks at 1280×800 and 41 of 42 at 390×844. At that width the whole brain fits only at a zoom where the most tied node's ties are under 70 px, so the map names none of them until you zoom in. The panel lists them all.
 
 ## Irie's zen (built 2026-11-21)
 
