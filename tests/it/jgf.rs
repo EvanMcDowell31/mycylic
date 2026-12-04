@@ -156,18 +156,26 @@ async fn a_changed_file_follows_the_last_version() {
     std::fs::write(d.env.cwd.join("valley.json"), changed).unwrap();
     let out = run(&d, &["import", "jgf", "valley.json"]).await.unwrap();
     assert!(out.contains(&format!("after {}", &first[..10])), "{out}");
+    assert!(out.contains("\n  what changed: 1 node changed\n"), "{out}");
     let now = d.store().resolve(None).unwrap().0;
     assert_eq!(
         d.store().get(&now).unwrap().parent.as_deref(),
         Some(first.as_str())
     );
+    // The new version is kept as only what changed, and reads back whole.
+    let objects = d.store().root().join("objects");
+    assert!(objects.join(format!("{now}.delta.json")).is_file());
+    assert!(!objects.join(format!("{now}.json")).exists());
     assert_eq!(
-        run(&d, &["log"])
-            .await
-            .unwrap()
-            .matches("version 0x")
-            .count(),
-        2
+        mycylic::canon::hash_hex(&d.store().bytes(&now).unwrap()),
+        now
+    );
+    let log = run(&d, &["log"]).await.unwrap();
+    assert_eq!(log.matches("version 0x").count(), 2, "{log}");
+    assert_eq!(
+        log.matches("what changed: 1 node changed").count(),
+        1,
+        "{log}"
     );
 
     // --name puts it elsewhere, and --title renames it.
@@ -190,6 +198,83 @@ async fn a_changed_file_follows_the_last_version() {
         .get(&d.store().get_ref("valley").unwrap().unwrap())
         .unwrap();
     assert_eq!(v.source["title"], "Valley");
+}
+
+/// What another tool runs to keep a graph in step with its file: HEAD stays where the owner left it.
+#[tokio::test]
+async fn keep_head_leaves_head_alone() {
+    let d = Dirs::new("jgf-keep-head");
+    std::fs::write(d.env.cwd.join("valley.json"), FILE).unwrap();
+    let keep = [
+        "import",
+        "jgf",
+        "valley.json",
+        "--name",
+        "valley",
+        "--keep-head",
+    ];
+    run(&d, &keep).await.unwrap();
+    assert_eq!(
+        d.store().head().unwrap(),
+        None,
+        "a first import with --keep-head sets no HEAD"
+    );
+    crate::common::put_synthetic(&d, "eth-syn", 10, 8);
+    let changed = String::from_utf8(FILE.to_vec())
+        .unwrap()
+        .replace("\"people\": 880", "\"people\": 881");
+    std::fs::write(d.env.cwd.join("valley.json"), changed).unwrap();
+    let out = run(&d, &keep).await.unwrap();
+    assert!(out.contains("what changed: 1 node changed"), "{out}");
+    let again = run(&d, &keep).await.unwrap();
+    assert!(again.contains("nothing changed"), "{again}");
+    assert_eq!(d.store().head().unwrap().as_deref(), Some("eth-syn"));
+    assert_eq!(
+        d.store()
+            .history(&d.store().get_ref("valley").unwrap().unwrap(), 9)
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+/// Several imports of one graph at once, each from its own process: they take turns, so every
+/// version follows the one before and none is lost off the side of the history.
+#[test]
+fn imports_at_once_take_turns() {
+    let d = Dirs::new("jgf-at-once");
+    let text = String::from_utf8(FILE.to_vec()).unwrap();
+    let n = 6;
+    let children: Vec<_> = (0..n)
+        .map(|i| {
+            let file = d.env.cwd.join(format!("valley-{i}.json"));
+            std::fs::write(
+                &file,
+                text.replace("\"people\": 880", &format!("\"people\": {}", 900 + i)),
+            )
+            .unwrap();
+            std::process::Command::new(env!("CARGO_BIN_EXE_mycylic"))
+                .args(["import", "jgf"])
+                .arg(&file)
+                .args(["--name", "valley", "--keep-head"])
+                .current_dir(&d.env.cwd)
+                .env("MYCYLIC_CONFIG_DIR", &d.env.config_dir)
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for c in children {
+        let o = c.wait_with_output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+    }
+    let s = d.store();
+    let history = s
+        .history(&s.get_ref("valley").unwrap().unwrap(), usize::MAX)
+        .unwrap();
+    assert_eq!(history.len(), n, "every import is a version in one line");
+    assert_eq!(history.last().unwrap().parent, None);
 }
 
 #[tokio::test]

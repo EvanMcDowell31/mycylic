@@ -6,6 +6,7 @@ pub mod blockscout;
 pub mod canon;
 pub mod chain;
 pub mod cli;
+pub mod diff;
 mod error;
 pub mod eth;
 pub mod graph;

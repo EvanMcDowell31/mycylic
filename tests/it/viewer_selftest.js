@@ -83,6 +83,11 @@
       check("the badge says it is not on-chain yet", badge.textContent === "Not on-chain yet" && !badge.hasAttribute("href"), badge.textContent);
     }
 
+    const hist = data.history || [];
+    if (hist.length > 1) {
+      check("the overview lists each version with what it changed", hist.filter((v) => v.changes).length === hist.length - 1 && hist.every((v) => !v.changes || details().includes(v.changes)), hist.map((v) => v.changes));
+    }
+
     // A click picks the account under it, by distance.
     const big = zen
       ? m.nodes.slice().sort((a, b) => b.r - a.r)[0]

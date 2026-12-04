@@ -28,15 +28,16 @@ mycylic: graphs you make, traverse and see, with every version on a blockchain
 usage:
   mycylic token <chain> <address> [--transfers N] [--holders N] [--name REF]
       Graph a token's holders and transfers (chain: eth or base) and save a version.
-  mycylic import irie-zen [- | FILE] [--name REF]
+  mycylic import irie-zen [- | FILE] [--name REF] [--keep-head]
       Graph Irie's zen from `irie ctl zen export` (or an export on stdin, or in a file), checking
       every version's SHA-512 and parent. It stays on this Mac: a zen is private.
-  mycylic import jgf <FILE | -> [--title TEXT] [--name REF]
+  mycylic import jgf <FILE | -> [--title TEXT] [--name REF] [--keep-head]
       Graph a JSON Graph Format file (version 2), keeping every node's label and metadata and every
-      edge's relation, label and metadata. The ref defaults to the title in lower case. It stays
-      on this Mac: an imported graph is private.
+      edge's relation, label and metadata. The ref defaults to the title in lower case. Import a
+      changed file again and the same graph gets a new version, kept as only what changed. It
+      stays on this Mac: an imported graph is private.
   mycylic log [<ref>]
-      List versions, newest first, with where each went on-chain.
+      List versions, newest first, with what each changed and where each went on-chain.
   mycylic view [<ref>] [--out FILE.html] [--port N]
       Serve the viewer on 127.0.0.1, or write it to one self-contained page.
   mycylic publish <ref> [--network base-sepolia] [--hash-only] [--again]
@@ -52,6 +53,7 @@ usage:
       Print the testnet address, making its key on first use.
 
 A <ref> is a ref name, a version hash, or the start of one (0x and six or more hex digits).
+--keep-head leaves HEAD where it is, for an import another tool runs to keep a graph in step.
 For tests and other endpoints: --api URL (token), --rpc URL (token on base, publish, anchor,
 fetch, verify).
 ";
@@ -280,6 +282,7 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
         Some(n) => n.to_string(),
         None => store::default_ref(chain.prefix(), &data.token.symbol, &address.lower()),
     };
+    let _lock = store.lock()?;
     let parent = store.get_ref(&name)?;
     let v = graph::token_graph(&data, parent.clone(), time::now_rfc3339())?;
     let hash = store.put(&v)?;
@@ -288,7 +291,7 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "{} · {} nodes · {} edges",
-        describe(&v),
+        describe(&v.source),
         v.nodes.len(),
         v.edges.len()
     )?;
@@ -307,7 +310,7 @@ async fn token(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
 const IRIE_WAIT: Duration = Duration::from_secs(60);
 
 async fn import(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
-    let f = Flags::parse(args, &["name", "title"], &[])?;
+    let f = Flags::parse(args, &["name", "title"], &["keep-head"])?;
     f.at_most(2)?;
     match f.pos.first().map(String::as_str) {
         Some("irie-zen") => import_zen(&f, env, out).await,
@@ -364,18 +367,21 @@ async fn import_zen(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
     };
     let newest = &history[history.len() - 1].name;
     let store = env.store();
+    let _lock = store.lock()?;
     let parent = store.get_ref(name)?;
     if let Some(p) = &parent {
         let old = store.get(p)?;
         let since = zen::since(&old, &history).context(|| {
             format!(
                 "{name} holds {}; import with another --name",
-                describe(&old)
+                describe(&old.source)
             )
         })?;
         match since {
             Since::Same => {
-                store.set_head(name)?;
+                if !f.on("keep-head") {
+                    store.set_head(name)?;
+                }
                 writeln!(
                     out,
                     "{name} already holds zen up to {newest}: nothing changed"
@@ -397,11 +403,13 @@ async fn import_zen(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
     let v = zen::graph(&history, parent.clone())?;
     let hash = store.put(&v)?;
     store.set_ref(name, &hash)?;
-    store.set_head(name)?;
+    if !f.on("keep-head") {
+        store.set_head(name)?;
+    }
     writeln!(
         out,
         "{} · {} nodes · {} edges",
-        describe(&v),
+        describe(&v.source),
         v.nodes.len(),
         v.edges.len()
     )?;
@@ -413,13 +421,25 @@ async fn import_zen(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
 }
 
 /// Graphs a JSON Graph file under its title (or `--title`), in the ref the title names (or
-/// `--name`). The same file again changes nothing; a changed one follows the ref's last version.
+/// `--name`). The same file again changes nothing; a changed one follows the ref's last version,
+/// kept as only what changed. A file is read once the store is locked, so imports of one file run
+/// one after another never go back to an older copy of it.
 fn import_jgf(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
     let from = f
         .pos
         .get(1)
         .context(|| format!("import jgf needs a file, or - to read one from stdin\n\n{USAGE}"))?;
-    let file = jgf::read(&read_input(from, env, "a JSON Graph", jgf::MAX_BYTES)?)?;
+    if let Some(n) = f.val("name") {
+        store::check_ref_name(n)?;
+    }
+    let read = || read_input(from, env, "a JSON Graph", jgf::MAX_BYTES);
+    let piped = if from == "-" { Some(read()?) } else { None };
+    let store = env.store();
+    let _lock = store.lock()?;
+    let file = jgf::read(&match piped {
+        Some(bytes) => bytes,
+        None => read()?,
+    })?;
     let title = match f.val("title") {
         Some(t) => jgf::check_title(t)?,
         None => file.title(),
@@ -429,7 +449,6 @@ fn import_jgf(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
         None => jgf::ref_for(&title),
     };
     store::check_ref_name(&name)?;
-    let store = env.store();
     let parent = store.get_ref(&name)?;
     let v = jgf::graph(&file, &title, parent.clone(), time::now_rfc3339())?;
     if let Some(p) = &parent {
@@ -437,22 +456,32 @@ fn import_jgf(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
         if old.source["kind"] != jgf::KIND {
             bail!(
                 "{name} holds {}; import with another --name",
-                describe(&old)
+                describe(&old.source)
             );
         }
         if jgf::same(&old, &v)? {
-            store.set_head(&name)?;
+            if !f.on("keep-head") {
+                store.set_head(&name)?;
+            }
             writeln!(out, "{name} already holds this graph: nothing changed")?;
             return jgf_hints(out, &name);
         }
     }
     let hash = store.put(&v)?;
+    // What it changed, as the store kept it: the parent read above is still at hand.
+    let changed = if parent.is_some() {
+        store.history(&hash, 1)?.pop().and_then(|s| s.changes)
+    } else {
+        None
+    };
     store.set_ref(&name, &hash)?;
-    store.set_head(&name)?;
+    if !f.on("keep-head") {
+        store.set_head(&name)?;
+    }
     writeln!(
         out,
         "{} · {} nodes · {} edges",
-        describe(&v),
+        describe(&v.source),
         v.nodes.len(),
         v.edges.len()
     )?;
@@ -460,6 +489,9 @@ fn import_jgf(f: &Flags, env: &Env, out: &mut dyn Write) -> Result<()> {
         .map(|p| format!(", after {}", &p[..10]))
         .unwrap_or_default();
     writeln!(out, "version {hash} ({name}{after})")?;
+    if let Some(c) = changed {
+        writeln!(out, "  what changed: {c}")?;
+    }
     jgf_hints(out, &name)
 }
 
@@ -582,7 +614,7 @@ async fn publish(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> 
         bail!(
             "{hash} is private ({}): Mycylic puts a private graph on-chain only as its hash. \
              `mycylic publish --hash-only` does that",
-            describe(&v)
+            describe(&v.source)
         );
     }
     if !f.on("again")
@@ -777,7 +809,7 @@ async fn fetch(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
         v.created,
         v.nodes.len(),
         v.edges.len(),
-        describe(&v)
+        describe(&v.source)
     )?;
     Ok(())
 }
@@ -828,9 +860,8 @@ async fn verify(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
 
 // ---------- log ----------
 
-/// One line on what a version is a graph of.
-pub fn describe(v: &Version) -> String {
-    let s = &v.source;
+/// One line on what a version is a graph of, from its source.
+pub fn describe(s: &serde_json::Value) -> String {
     if s["kind"] == "token" {
         format!(
             "{} on {}, {} holders, {} transfers",
@@ -856,23 +887,26 @@ fn log(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
     f.at_most(1)?;
     let store = env.store();
     let (hash, name) = store.resolve(f.pos.first().map(String::as_str))?;
-    let history = store.history(&hash)?;
-    for (i, (h, v)) in history.iter().enumerate() {
+    let history = store.history(&hash, usize::MAX)?;
+    for (i, s) in history.iter().enumerate() {
         let tag = match (&name, i) {
             (Some(n), 0) => format!(" ({n})"),
             _ => String::new(),
         };
-        writeln!(out, "version {h}{tag}")?;
+        writeln!(out, "version {}{tag}", s.hash)?;
         writeln!(
             out,
             "  {} · {} nodes · {} edges · {}",
-            v.created,
-            v.nodes.len(),
-            v.edges.len(),
-            describe(v)
+            s.created,
+            s.nodes,
+            s.edges,
+            describe(&s.source)
         )?;
-        writeln!(out, "  parent {}", v.parent.as_deref().unwrap_or("none"))?;
-        for a in store.anchors(h)? {
+        writeln!(out, "  parent {}", s.parent.as_deref().unwrap_or("none"))?;
+        if let Some(c) = &s.changes {
+            writeln!(out, "  what changed: {c}")?;
+        }
+        for a in store.anchors(&s.hash)? {
             let link = match Network::by_name(&a.network) {
                 Ok(n) => n.tx_url(a.head()),
                 Err(_) => a.head().to_string(),
@@ -882,7 +916,7 @@ fn log(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
         }
         writeln!(out)?;
     }
-    if let Some((_, oldest)) = history.last()
+    if let Some(oldest) = history.last()
         && let Some(p) = &oldest.parent
     {
         writeln!(out, "(the parent {p} is not in this store)")?;

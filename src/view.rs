@@ -40,10 +40,9 @@ pub fn page(store: &Store, hash: &str, name: Option<&str>, served: bool) -> Resu
         _ => Vec::new(),
     };
     let history: Vec<Value> = store
-        .history(hash)?
+        .history(hash, 30)?
         .iter()
-        .take(30)
-        .map(|(h, v)| json!({"hash": h, "created": v.created, "nodes": v.nodes.len(), "edges": v.edges.len()}))
+        .map(|s| json!({"hash": s.hash, "created": s.created, "nodes": s.nodes, "edges": s.edges, "changes": s.changes.map(|c| c.to_string())}))
         .collect();
     let data = json!({
         "hash": hash,

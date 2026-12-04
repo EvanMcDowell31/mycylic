@@ -247,8 +247,17 @@ async fn the_json_graph_viewer_works_headless() {
     run(&d, &["import", "jgf", "valley.json", "--name", "valley"])
         .await
         .unwrap();
+    // A second version, kept as only what changed, so the overview lists two.
+    let grown = String::from_utf8(include_bytes!("fixtures/json-graph.json").to_vec())
+        .unwrap()
+        .replace("\"people\": 880", "\"people\": 881");
+    std::fs::write(d.env.cwd.join("valley.json"), grown).unwrap();
+    run(&d, &["import", "jgf", "valley.json", "--name", "valley"])
+        .await
+        .unwrap();
     let (hash, _) = d.store().resolve(None).unwrap();
     let private = mycylic::view::page(&d.store(), &hash, Some("valley"), false).unwrap();
+    assert!(private.contains("\"changes\":\"1 node changed\""));
     assert!(
         !private.contains("</script><b>"),
         "a label can't close the page's script"
@@ -269,6 +278,7 @@ async fn the_json_graph_viewer_works_headless() {
             "a tie in the panel walks to the node at its other end",
             "a label with < > & shows as text",
             "a landmark is drawn in its kind's colour",
+            "the overview lists each version with what it changed",
         ] {
             assert!(ok.iter().any(|c| c == want), "{want}, at {size}");
         }
