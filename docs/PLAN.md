@@ -150,6 +150,10 @@ The owner asked to "absolutely max the security and privacy of the user - like p
   - There is no telemetry, now or later.
   - Nothing leaves the Mac unless the person runs a command that sends it, and the viewer listens on 127.0.0.1 only.
 - **The token graphs are a separate thing.** They are graphs of public chain data about public addresses. The rule for them is still: no identity enrichment beyond what the chain and its explorers publish.
+- **Never join wallets to social accounts** (owner's yes, 4 Dec 2026, from a video lesson of 21 Nov). Claim 1 of US 12,511,332 B2 (Verona, granted 2025-12-30) covers a pipeline that pulls transactions from two blockchains, puts them into one format in a data lake, links wallets to the social media accounts behind them, and builds one graph of tokens, wallets and social accounts across chains.
+  - A claim reaches only a product that does every element. Mycylic graphs one token on one chain and labels wallets only with an ENS name or explorer tags, so it lacks at least two.
+  - This rule keeps the social element out for good, cross-chain or not. No feature reads a wallet's social accounts, whether from ENS text records such as `com.twitter` and `com.github` or from any lookup service.
+  - Before Mycylic goes cross-chain or is sold, ask counsel about this patent. Recheck claim 1 with the patent-reading skill's `scripts/patent.sh US12511332B2`.
 - **Hashing:** SHA-512 names every version (done, format 2 above).
 - **Chains aren't quantum-safe.** Base's accounts and transactions are signed with secp256k1, which a quantum computer would break. So an anchor proves only that a hash existed at a time. It carries no secret, and private graphs only ever anchor hashes.
 
