@@ -38,8 +38,9 @@ usage:
       stays on this Mac: an imported graph is private.
   mycylic log [<ref>]
       List versions, newest first, with what each changed and where each went on-chain.
-  mycylic view [<ref>] [--out FILE.html] [--port N]
-      Serve the viewer on 127.0.0.1, or write it to one self-contained page.
+  mycylic view [<ref>] [--out FILE.html [--public]] [--port N]
+      Serve the viewer on 127.0.0.1, or write it to one self-contained page. --public makes
+      that page for the web: no ref, nothing about being private, and a link to Mycylic.
   mycylic publish <ref> [--network base-sepolia] [--hash-only] [--again]
       Put a version on the test network: the whole graph, or only its hash.
   mycylic anchor <sha512:HEX> [--network base-sepolia] [--again]
@@ -543,8 +544,13 @@ async fn run_irie(irie: &Path, args: &[&str]) -> Result<Vec<u8>> {
 pub const VIEW_PORT: u16 = 6929;
 
 async fn view(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
-    let f = Flags::parse(args, &["out", "port"], &[])?;
+    let f = Flags::parse(args, &["out", "port"], &["public"])?;
     f.at_most(1)?;
+    if f.on("public") && f.val("out").is_none() {
+        bail!(
+            "--public is for a page written with --out, to put on the web; the viewer itself serves this Mac only"
+        );
+    }
     let store = env.store();
     let spec = f.pos.first().cloned();
     let (hash, name) = store.resolve(spec.as_deref())?;
@@ -553,14 +559,16 @@ async fn view(args: &[String], env: &Env, out: &mut dyn Write) -> Result<()> {
         Some(_) => None,
     });
     if let Some(path) = f.val("out") {
-        let html = viewer::page(&store, &hash, name.as_deref(), false)?;
+        let public = f.on("public");
+        let html = viewer::page(&store, &hash, name.as_deref(), false, public)?;
         let path = env.cwd.join(path);
         store::write_atomic(&path, html.as_bytes())?;
         writeln!(
             out,
-            "wrote {} ({} kB), a page that needs nothing else",
+            "wrote {} ({} kB), a page that needs nothing else{}",
             path.display(),
-            html.len() / 1024
+            html.len() / 1024,
+            if public { ", for the web" } else { "" }
         )?;
         return Ok(());
     }

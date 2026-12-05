@@ -26,7 +26,17 @@ const PAGE: &str = include_str!("viewer.html");
 const SLOT: &str = "__MYCYLIC_DATA__";
 
 /// The viewer page for one version, with everything it needs inside it.
-pub fn page(store: &Store, hash: &str, name: Option<&str>, served: bool) -> Result<String> {
+///
+/// A `public` page is for the web, by the owner's choice: it leaves out the ref (a name on this
+/// Mac), says nothing about being private and gives no commands, and its Mycylic mark links to
+/// Mycylic's home. Only the page changes: the version inside it is the same.
+pub fn page(
+    store: &Store,
+    hash: &str,
+    name: Option<&str>,
+    served: bool,
+    public: bool,
+) -> Result<String> {
     let bytes = store.bytes(hash)?;
     let version: Value = serde_json::from_slice(&bytes)?;
     let anchors: Vec<Value> = store.anchors(hash)?.iter().map(anchor_json).collect();
@@ -46,7 +56,9 @@ pub fn page(store: &Store, hash: &str, name: Option<&str>, served: bool) -> Resu
         .collect();
     let data = json!({
         "hash": hash,
-        "ref": name,
+        "ref": if public { None } else { name },
+        "public": public,
+        "home": env!("CARGO_PKG_REPOSITORY"),
         "version": version,
         "anchors": anchors,
         "outside": outside,
@@ -87,7 +99,7 @@ async fn root(State(s): State<Served>) -> Response {
     let store = Store::at(&s.cwd);
     respond(store.resolve(s.spec.as_deref()).and_then(|(h, name)| {
         let name = name.or_else(|| store.head().ok().flatten());
-        page(&store, &h, name.as_deref(), true)
+        page(&store, &h, name.as_deref(), true, false)
     }))
 }
 
@@ -96,7 +108,7 @@ async fn one(State(s): State<Served>, Path(hash): Path<String>) -> Response {
     respond(
         store
             .resolve(Some(&hash))
-            .and_then(|(h, _)| page(&store, &h, None, true)),
+            .and_then(|(h, _)| page(&store, &h, None, true, false)),
     )
 }
 

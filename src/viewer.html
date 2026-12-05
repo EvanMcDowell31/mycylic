@@ -35,6 +35,8 @@ a { color: var(--hover); }
 .top { display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); height: 46px; flex: 0 0 46px; }
 .brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
 .mark { font-weight: 700; letter-spacing: 0.02em; flex: 0 0 auto; }
+a.mark { color: inherit; text-decoration: none; }
+a.mark:hover { text-decoration: underline; }
 .title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
 .title b { color: var(--ink); font-weight: 600; }
 .finder { position: relative; flex: 0 1 300px; }
@@ -1014,7 +1016,7 @@ dl.facts summary { cursor: pointer; color: var(--hover); }
     return h;
   }
   function genOverviewHtml() {
-    let h = `<h2>${esc(TITLE)}</h2><div class="chips"><span class="chip">JSON Graph</span>${S.private ? `<span class="chip">Private</span>` : ""}</div>`;
+    let h = `<h2>${esc(TITLE)}</h2><div class="chips"><span class="chip">JSON Graph</span>${S.private && !DATA.public ? `<span class="chip">Private</span>` : ""}</div>`;
     if (G.label && G.label !== TITLE) h += `<p class="muted">${esc(G.label)}</p>`;
     h += `<dl class="facts"><dt>Nodes</dt><dd>${int(nodes.length)}</dd><dt>Ties</dt><dd>${int(edges.length)}</dd>`;
     if (G.type) h += `<dt>Type</dt><dd>${esc(G.type)}</dd>`;
@@ -1126,7 +1128,9 @@ dl.facts summary { cursor: pointer; color: var(--hover); }
     h += `<dt>Nodes, edges</dt><dd>${int(nodes.length)}, ${int(edges.length)}</dd></dl>`;
     const anchors = DATA.anchors || [];
     h += `<h3>On-chain</h3>`;
-    if (!anchors.length) h += S.private
+    if (!anchors.length) h += DATA.public
+      ? `<p class="muted">Not on-chain.</p>`
+      : S.private
       ? `<p class="muted">Not yet, and only ever as its hash: it is private. <span class="mono">mycylic publish --hash-only${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts its hash on Base Sepolia.</p>`
       : `<p class="muted">Not yet. <span class="mono">mycylic publish${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts it on Base Sepolia, the test network.</p>`;
     else {
@@ -1347,6 +1351,7 @@ dl.facts summary { cursor: pointer; color: var(--hover); }
     document.title = `${TITLE} · Mycylic`;
     const badge = $("#badge"), a = (DATA.anchors || [])[0];
     if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else if (DATA.public) { badge.textContent = "Not on-chain"; badge.removeAttribute("href"); badge.title = ""; }
     else { badge.textContent = S.private ? "Private · not on-chain" : "Not on-chain yet"; badge.removeAttribute("href"); badge.title = S.private ? "Only its hash may ever go on-chain" : "Not on-chain yet"; }
     $("#note").textContent = `${int(nodes.length)} nodes · ${int(edges.length)} ties`;
     const shown = KINDS.filter((k) => !k.other), others = KINDS.filter((k) => k.other);
@@ -1368,12 +1373,25 @@ dl.facts summary { cursor: pointer; color: var(--hover); }
     document.title = `${T.symbol || "Graph"} on ${chain} · Mycylic`;
     const badge = $("#badge"), a = (DATA.anchors || [])[0];
     if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
-    else { badge.textContent = "Not on-chain yet"; badge.removeAttribute("href"); badge.title = DATA.ref ? `mycylic publish ${DATA.ref}` : "mycylic publish"; }
+    else { badge.textContent = DATA.public ? "Not on-chain" : "Not on-chain yet"; badge.removeAttribute("href"); badge.title = DATA.public ? "" : DATA.ref ? `mycylic publish ${DATA.ref}` : "mycylic publish"; }
     const tx = S.transfers || {};
     $("#note").textContent = `${int(nodes.length)} accounts · ${int(edges.length)} ties from ${int(tx.count || 0)} transfers`;
   }
+  // A page for the web (`mycylic view --out FILE --public`): its mark links to Mycylic's home.
+  function markHome() {
+    const mark = $(".mark");
+    if (!DATA.public || !DATA.home || !mark) return;
+    const a = document.createElement("a");
+    a.className = "mark";
+    a.href = DATA.home;
+    a.rel = "noopener";
+    a.textContent = mark.textContent;
+    a.title = "Mycylic: make, walk and see graphs";
+    mark.replaceWith(a);
+  }
   function boot() {
     readColors();
+    markHome();
     header();
     renderDetails();
     const saved = loadUi();

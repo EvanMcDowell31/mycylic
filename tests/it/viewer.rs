@@ -66,6 +66,26 @@ async fn writes_a_page_that_needs_nothing_else() {
 }
 
 #[tokio::test]
+async fn a_page_for_the_web_is_written_only_to_a_file() {
+    let d = Dirs::new("view-public");
+    put_synthetic(&d, "eth-syn", 20, 10);
+    let e = run(&d, &["view", "--public"])
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        e.contains("--public is for a page written with --out"),
+        "{e}"
+    );
+    let out = run(&d, &["view", "--out", "web.html", "--public"])
+        .await
+        .unwrap();
+    assert!(out.contains("for the web"), "{out}");
+    let html = std::fs::read_to_string(d.env.cwd.join("web.html")).unwrap();
+    assert!(html.contains("\"public\":true") && !html.contains("\"ref\":\"eth-syn\""));
+}
+
+#[tokio::test]
 async fn serves_on_this_mac_only() {
     let d = Dirs::new("view-serve");
     let first = put_synthetic(&d, "eth-syn", 30, 20);
@@ -176,11 +196,11 @@ async fn the_viewer_works_headless() {
     let d = Dirs::new("view-headless");
     let hash = put_synthetic(&d, "eth-syn", 300, 160);
     // The desktop run sees a version that isn't on-chain; the phone run sees it after a publish.
-    let local = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
+    let local = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false, false).unwrap();
     let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
     run(&d, &["address"]).await.unwrap();
     run(&d, &["publish", "--rpc", &url]).await.unwrap();
-    let published = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false).unwrap();
+    let published = mycylic::view::page(&d.store(), &hash, Some("eth-syn"), false, false).unwrap();
     let mut failed = 0;
     for (size, profile, page) in [
         ("1280,800", "desktop", local),
@@ -206,7 +226,7 @@ async fn the_zen_viewer_works_headless() {
     .unwrap();
     run(&d, &["import", "irie-zen", "zen.jsonl"]).await.unwrap();
     let (hash, _) = d.store().resolve(None).unwrap();
-    let private = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false).unwrap();
+    let private = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false, false).unwrap();
     let (url, _chain) = fake_rpc::serve(Chain::new(84_532)).await;
     run(&d, &["address"]).await.unwrap();
     let head = d.store().get(&hash).unwrap().source["head"]
@@ -214,7 +234,7 @@ async fn the_zen_viewer_works_headless() {
         .unwrap()
         .to_string();
     run(&d, &["anchor", &head, "--rpc", &url]).await.unwrap();
-    let anchored = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false).unwrap();
+    let anchored = mycylic::view::page(&d.store(), &hash, Some("irie-zen"), false, false).unwrap();
     assert!(anchored.contains("\"mode\":\"outside\""));
     let mut failed = 0;
     for (size, profile, page) in [
@@ -231,7 +251,8 @@ async fn the_zen_viewer_works_headless() {
     assert_eq!(failed, 0, "zen viewer checks failed");
 }
 
-/// A JSON Graph file, made up: on a desktop while private, and on a phone once its hash is on-chain.
+/// A JSON Graph file, made up: on a desktop while private, as a page for the web, and on a phone
+/// once its hash is on-chain.
 #[tokio::test]
 async fn the_json_graph_viewer_works_headless() {
     let Some(shell) = headless_shell() else {
@@ -256,7 +277,11 @@ async fn the_json_graph_viewer_works_headless() {
         .await
         .unwrap();
     let (hash, _) = d.store().resolve(None).unwrap();
-    let private = mycylic::view::page(&d.store(), &hash, Some("valley"), false).unwrap();
+    let private = mycylic::view::page(&d.store(), &hash, Some("valley"), false, false).unwrap();
+    // The same version as a page for the web: no ref, nothing private, and a link home.
+    let public = mycylic::view::page(&d.store(), &hash, Some("valley"), false, true).unwrap();
+    assert!(public.contains("\"public\":true") && public.contains("\"ref\":null"));
+    assert!(public.contains("\"home\":\"https://github.com/EvanMcDowell31/mycylic\""));
     assert!(private.contains("\"changes\":\"1 node changed\""));
     assert!(
         !private.contains("</script><b>"),
@@ -267,11 +292,12 @@ async fn the_json_graph_viewer_works_headless() {
     run(&d, &["publish", "--hash-only", "--rpc", &url])
         .await
         .unwrap();
-    let anchored = mycylic::view::page(&d.store(), &hash, Some("valley"), false).unwrap();
+    let anchored = mycylic::view::page(&d.store(), &hash, Some("valley"), false, false).unwrap();
     let mut failed = 0;
     for (size, profile, page) in [
         ("1280,800", "jgf-desktop", private),
         ("390,844", "jgf-phone", anchored),
+        ("1280,800", "jgf-public", public),
     ] {
         let (ok, fail) = selftest(&shell, &d, page, size, profile).await;
         for want in [
@@ -281,6 +307,21 @@ async fn the_json_graph_viewer_works_headless() {
             "the overview lists each version with what it changed",
         ] {
             assert!(ok.iter().any(|c| c == want), "{want}, at {size}");
+        }
+        let public = profile == "jgf-public";
+        for want in [
+            "a page for the web says nothing private",
+            "…and its mark links Mycylic's home",
+            "a page for the web's badge says only that it is not on-chain",
+        ] {
+            assert_eq!(ok.iter().any(|c| c == want), public, "{want}, {profile}");
+        }
+        let private = profile == "jgf-desktop";
+        for want in [
+            "the badge says the graph is private",
+            "the overview says only its hash may go on-chain",
+        ] {
+            assert_eq!(ok.iter().any(|c| c == want), private, "{want}, {profile}");
         }
         failed += fail.len();
     }

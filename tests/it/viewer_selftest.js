@@ -32,6 +32,13 @@
     const colours = new Set();
     for (let i = 0; i < px.length; i += 4 * 131) colours.add(px[i] + "," + px[i + 1] + "," + px[i + 2]);
     check("the graph is drawn", colours.size > 6, colours.size);
+    const badgeText = () => document.getElementById("badge").textContent;
+    if (data.public) {
+      // A page for the web says nothing about being private and names no ref or command.
+      check("a page for the web says nothing private", !badgeText().includes("Private") && !details().includes("Private") && !details().includes("mycylic publish"), [badgeText(), details().slice(0, 200)]);
+      const mark = document.querySelector(".mark");
+      check("…and its mark links Mycylic's home", !!mark && mark.tagName === "A" && mark.getAttribute("href") === data.home && /^https:\/\//.test(data.home), mark && mark.outerHTML);
+    }
     if (zen) {
       // The zen in use now is filled with the accent colour.
       const p = m.screenOf(data.version.source.now), dpr = window.devicePixelRatio || 1;
@@ -65,6 +72,8 @@
     const badge = document.getElementById("badge"), anchor = (data.anchors || [])[0], outside = (data.outside || [])[0];
     if (gen && anchor) {
       check("the badge says its hash is on-chain", badge.textContent === "Hash on " + anchor.network && badge.href === anchor.url, badge.textContent);
+    } else if (gen && data.public) {
+      check("a page for the web's badge says only that it is not on-chain", badge.textContent === "Not on-chain" && !badge.hasAttribute("href") && !badge.title, [badge.textContent, badge.title]);
     } else if (gen) {
       check("the badge says the graph is private", badge.textContent === "Private · not on-chain" && !badge.hasAttribute("href"), badge.textContent);
       check("the overview says only its hash may go on-chain", details().includes("only ever as its hash"));
