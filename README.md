@@ -2,6 +2,12 @@
 
 Graphs you can make, traverse and see, with every version on a blockchain. A CLI 'n' Amen co. product, in development.
 
+**See one:** [the models graph](https://evanmcdowell31.github.io/mycylic/), local AI models against Claude's tiers, with their makers, techniques and benchmarks, as a page Mycylic wrote. Pick a node, then walk its ties.
+
+```sh
+cargo install --git https://github.com/EvanMcDowell31/mycylic --tag v0.1.0 --locked   # Rust 1.89 or later
+```
+
 First use: token graphs. Name a token on Ethereum or Base, see who holds it and where it moves, then put that graph on-chain and rebuild it from the chain alone.
 
 ```sh
@@ -33,4 +39,14 @@ mycylic import jgf notes.json --name notes --keep-head   # a new version, if the
 mycylic log notes                                        # each version, with what it changed
 ```
 
+Any graph can become one page for the web, as the models graph did. The page holds the whole graph, so make one only of a graph you mean to share:
+
+```sh
+mycylic view my-graph --out index.html --public   # no ref, nothing marked private, and a link back here
+```
+
 Every version is canonical JSON (RFC 8785) named by its SHA-512 hash and linked to its parent, like a git commit. See `docs/PLAN.md` for the format, the on-chain layout and where M1 stands.
+
+## Licence
+
+FSL-1.1-ALv2: see [LICENSE](LICENSE). The crates and public sources Mycylic builds on, with their licences, are in [THIRD_PARTY.md](THIRD_PARTY.md).

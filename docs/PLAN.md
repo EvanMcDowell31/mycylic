@@ -8,6 +8,7 @@
 - **Also built (21 Nov):** `mycylic import irie-zen`, which graphs Irie's zen, and `mycylic anchor`, which puts another tool's SHA-512 name on-chain and nothing else (both below).
 - **Also built (1 Dec):** `mycylic import jgf`, which graphs a JSON Graph file and keeps all of it, and the viewer's way of walking one (below). The owner's "Local models vs Claude (1 Dec 2026)" is in the repo's store as `local-models-vs-claude-1-dec-2026`: 93 nodes, 262 edges, `0xc3d91358…cfa668d5`. Tests: 71 unit and 31 integration.
 - **Also built (4 Dec):** the owner's main brain graph, `~/Documents/Brain/brain.json`, is the graph `brain` and `HEAD`, and keeps itself in step: each brain build imports it again, and a changed file becomes a new version kept as only what changed (below). Tests: 81 unit and 33 integration.
+- **Also built (5 Dec):** the owner named the map Mycylic, so the brain is now the graph `mycylic`, and the model map is "the models graph", the ref `models`. `mycylic view --out FILE --public` writes a page for the web. Mycylic went public under FSL-1.1-ALv2 as v0.1.0, with the models graph as its demo (below). Tests: 81 unit and 34 integration.
 - **Live:**
   - `mycylic token eth 0x1f98…F984` graphed UNI from Blockscout: 274 nodes, 294 edges and 102,415 bytes, so two chunks. The viewer showed it, checked headless.
   - **The repo's own store:** UNI is in `.mycylic/` (gitignored) as `eth-uni`, regraphed after the switch to SHA-512 names: `0xae8d62af…aaa7f43a`, 236 nodes, 264 edges.
@@ -202,9 +203,9 @@ The owner asked on 1 Dec to load a graph made elsewhere ("Local models vs Claude
 
 ## The main brain graph (built 2026-12-04)
 
-The owner's ask of 4 Dec: "just keep adding things to a main brain graph." That graph is `~/Documents/Brain/brain.json`, a JSON Graph file that the brain skill's `brain.py` builds from parts that Irie's sessions and the video-lessons listener add to. Here it's the graph `brain`, and `HEAD`.
+The owner's ask of 4 Dec: "just keep adding things to a main brain graph." That graph is `~/Documents/Brain/brain.json`, a JSON Graph file that the brain skill's `brain.py` builds from parts that Irie's sessions and the video-lessons listener add to. On 5 Dec the owner named it Mycylic, so here it's the graph `mycylic` (`brain` before), and `HEAD`.
 
-- **Every change, a version.** Each brain build ends by running `target/release/mycylic import jgf ~/Documents/Brain/brain.json --name brain --title Brain --keep-head` in this folder. It skips that when `~/Documents/Brain/.mycylic-took` says Mycylic already holds that text. The build waits at most 10 s and goes on whatever happens; `~/Documents/Brain/mycylic.log` says what did, and the next build catches up. brain.py's test checks this against a stand-in Mycylic that fails, hangs or is missing, and a test brain never reaches this store.
+- **Every change, a version.** Each brain build ends by running `target/release/mycylic import jgf ~/Documents/Brain/brain.json --name mycylic --title Mycylic --keep-head` in this folder. It skips that when `~/Documents/Brain/.mycylic-took` says Mycylic already holds that text. The build waits at most 10 s and goes on whatever happens; `~/Documents/Brain/mycylic.log` says what did, and the next build catches up. brain.py's test checks this against a stand-in Mycylic that fails, hangs or is missing, and a test brain never reaches this store.
 - **Only what changed.** A delta holds the nodes and edges a version puts and drops against its parent, and its `depth` from a whole version. A version is kept whole instead after 32 deltas in a row, when its delta would be over half the whole, or when its parent can't be read. Each delta is applied and checked against the version's hash before it's written.
 - **One writer at a time.** `token` and both imports hold `.mycylic/lock` (std's `File::try_lock`, so `rust-version` is 1.89) while they read a ref, save a version and move the ref, and they wait up to 10 s for it. Fetching from a chain or from Irie happens before the lock, and `import jgf` reads its file under it, so imports run at once never lose a version.
 - **What changed** shows in the import's output, in `mycylic log` and in the viewer's Versions list (the newest 30), such as "1 node added, 7 changed; 2 edges added". Reading the history walks back only as far as it lists.
@@ -214,6 +215,15 @@ The owner's ask of 4 Dec: "just keep adding things to a main brain graph." That 
   - The release build imports a change to the 315-node brain in 36 ms, and one with no change in 24 ms.
   - By 09:10 the repo's store held 27 versions of the brain in 440 kB, counting UNI's and the model map's objects.
 - **Checked headless on the real brain** (315 nodes, 518 ties): the viewer's self-test held all 42 checks at 1280×800 and 41 of 42 at 390×844. At that width the whole brain fits only at a zoom where the most tied node's ties are under 70 px, so the map names none of them until you zoom in. The panel lists them all.
+
+## The first release (2026-12-05)
+
+The owner's ask of 5 Dec: "lets release it publish it and list mycylic under links", with the map named Mycylic and the models graph "a small subsection of mycylic".
+
+- **The repo** is public at https://github.com/EvanMcDowell31/mycylic, under FSL-1.1-ALv2 (`LICENSE`, the owner's pick, like Canopy). v0.1.0 is the first release: `cargo install --git https://github.com/EvanMcDowell31/mycylic --tag v0.1.0 --locked`.
+- **Pages for the web.** `mycylic view REF --out index.html --public` writes the viewer as one page with no ref (a name on this Mac), no "Private" chip or badge, no commands, and its Mycylic mark linking the repo. Only the page changes: the version inside it, and its hash, are the same. Without `--out`, `--public` is refused, since the viewer itself serves 127.0.0.1 only. The headless self-test checks a page for the web from a private, unanchored version.
+- **The demo** is the models graph as the owner chose to publish it: 91 of its 93 nodes and 256 of its 262 ties, as `models-public` (`0x31a81ec4…27a1bbbf`), on the `gh-pages` branch at https://evanmcdowell31.github.io/mycylic/. The self-test held 42 of 42 checks on it at 1280×800, and 41 of 42 at 390×844, where the most tied node's ties are too short to name until you zoom in.
+- **The map stays private.** The brain, now named Mycylic, holds things the owner keeps off the web, so it is never published whole, and only its hash could go on-chain, on the owner's word. The models graph is in it too, whole, as its part `models`.
 
 ## Irie's zen (built 2026-11-21)
 
