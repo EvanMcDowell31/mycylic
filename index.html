@@ -1,0 +1,1444 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Mycylic</title>
+<style>
+:root {
+  --bg: #f5f4ef; --panel: #ffffff; --ink: #1c222a; --muted: #67717d; --line: #dcdfe3; --chip: #eef0f2;
+  --edge: 44, 56, 70; --halo: rgba(245, 244, 239, 0.92);
+  --node: #5d6d80; --contract: #c07a16; --exchange: #0d8b84; --token: #6a4ed6; --null: #9aa3ad; --scam: #c23b2e;
+  --pick: #e2552c; --near: #ee9c52; --hover: #4f86c6; --ok: #1f8a4c;
+  /* A file's graph: three kinds in colour, the dataviz palette's green, violet and magenta. They pass
+     its checks for all pairs in both modes, and keep clear of the pick's orange and the hover's blue. */
+  --k1: #008a17; --k2: #6a4ce2; --k3: #ee7fac;
+  --font: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #111418; --panel: #171b21; --ink: #e7e9ec; --muted: #9aa3ad; --line: #2a3038; --chip: #222831;
+    --edge: 196, 208, 222; --halo: rgba(17, 20, 24, 0.9);
+    --node: #8ea0b4; --contract: #e2a246; --exchange: #3cc3ba; --token: #9e88ff; --null: #6c757f; --scam: #ef6a5b;
+    --pick: #ff7b52; --near: #f5b46c; --hover: #82b2ea; --ok: #4cc27d;
+    --k1: #0aac23; --k2: #9887ef; --k3: #e24d8b;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.45 var(--font); display: flex; flex-direction: column; overflow: hidden; }
+button, input { font: inherit; color: inherit; }
+a { color: var(--hover); }
+.top { display: flex; align-items: center; gap: 14px; padding: 0 14px; border-bottom: 1px solid var(--line); background: var(--panel); height: 46px; flex: 0 0 46px; }
+.brand { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 auto; overflow: hidden; white-space: nowrap; }
+.mark { font-weight: 700; letter-spacing: 0.02em; flex: 0 0 auto; }
+a.mark { color: inherit; text-decoration: none; }
+a.mark:hover { text-decoration: underline; }
+.title { color: var(--muted); overflow: hidden; text-overflow: ellipsis; }
+.title b { color: var(--ink); font-weight: 600; }
+.finder { position: relative; flex: 0 1 300px; }
+.finder input { width: 100%; padding: 5px 30px 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--bg); outline: none; }
+.finder input:focus { border-color: var(--hover); }
+.finder kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font: 11px var(--mono); color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; pointer-events: none; }
+.results { position: absolute; z-index: 5; left: 0; right: 0; top: calc(100% + 4px); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,0.14); padding: 4px; max-height: 320px; overflow: auto; }
+.results button { display: flex; justify-content: space-between; gap: 10px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 5px; cursor: pointer; }
+.results button[aria-selected="true"], .results button:hover { background: var(--chip); }
+.results small { color: var(--muted); font-family: var(--mono); }
+.badge { flex: 0 0 auto; font-size: 12px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); text-decoration: none; white-space: nowrap; }
+.badge.on { color: var(--ok); border-color: currentColor; }
+.panes { flex: 1 1 auto; display: flex; min-height: 0; }
+.stage { position: relative; flex: 1 1 auto; min-width: 0; }
+#map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: default; outline: none; }
+#map.dragging { cursor: grabbing; }
+#map:focus-visible { box-shadow: inset 0 0 0 2px var(--hover); }
+.side { flex: 0 0 340px; border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; min-height: 0; }
+.trail { display: flex; align-items: center; gap: 4px; padding: 6px 10px; border-bottom: 1px solid var(--line); font-size: 12px; }
+.trail .t-btn { border: 1px solid var(--line); background: var(--bg); border-radius: 5px; width: 24px; height: 22px; cursor: pointer; padding: 0; }
+.trail .t-btn:disabled { opacity: 0.35; cursor: default; }
+.trail svg { width: 10px; height: 10px; fill: none; stroke: currentColor; stroke-width: 1.6; }
+.crumbs { display: flex; gap: 4px; list-style: none; margin: 0 0 0 4px; padding: 0; overflow: hidden; white-space: nowrap; }
+.crumbs li { overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+.crumbs li + li::before { content: "›"; color: var(--muted); margin-right: 4px; }
+.crumbs button { border: 0; background: none; padding: 0; color: var(--hover); cursor: pointer; }
+.crumbs [aria-current] { color: var(--ink); font-weight: 600; }
+.details { flex: 1 1 auto; overflow: auto; padding: 12px 14px 20px; outline: none; }
+.details h2 { font-size: 16px; margin: 0 0 4px; word-break: break-word; }
+.details h3 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); margin: 16px 0 6px; font-weight: 600; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
+.chip { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--chip); color: var(--muted); }
+.chip.k-contract { color: var(--contract); } .chip.k-exchange { color: var(--exchange); } .chip.k-token { color: var(--token); } .chip.k-scam { color: var(--scam); }
+.addr { font: 12px var(--mono); word-break: break-all; color: var(--muted); user-select: all; }
+dl.facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin: 8px 0 0; }
+dl.facts dt { color: var(--muted); }
+dl.facts dd { margin: 0; text-align: right; font-variant-numeric: tabular-nums; word-break: break-word; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows button { display: grid; grid-template-columns: 16px 1fr auto; align-items: baseline; gap: 6px; width: 100%; text-align: left; border: 0; background: none; padding: 4px 6px; border-radius: 5px; cursor: pointer; }
+.rows button:hover, .rows button:focus-visible { background: var(--chip); outline: none; }
+.rows .dir { color: var(--muted); font-size: 11px; }
+.rows .who { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rows .amt { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.muted { color: var(--muted); }
+.mono { font-family: var(--mono); font-size: 12px; }
+.rows .ver { display: grid; grid-template-columns: auto 1fr; gap: 2px 8px; padding: 4px 6px; }
+.rows .ver .when { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rows .ver .name { grid-column: 2; color: var(--muted); }
+.rows .what { display: block; margin: 1px 0 5px; color: var(--muted); font-size: 12px; }
+.note { position: absolute; left: 12px; top: 10px; margin: 0; font-size: 12px; color: var(--muted); pointer-events: none; max-width: calc(100% - 24px); }
+.legend { position: absolute; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0; padding: 6px 10px; list-style: none; font-size: 11px; color: var(--muted); background: var(--halo); border-radius: 8px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: -1px; }
+.legend .k-address { background: var(--node); } .legend .k-contract { background: var(--contract); border-radius: 2px; }
+.legend .k-exchange { background: var(--exchange); } .legend .k-token { background: var(--token); } .legend .k-pick { background: none; box-shadow: inset 0 0 0 2px var(--pick); }
+/* A file's graph: a mark per kind, its colour and shape as drawn on the map. */
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; flex: 0 0 auto; }
+.kc0 { background: var(--node); } .kc1 { background: var(--k1); } .kc2 { background: var(--k2); } .kc3 { background: var(--k3); }
+.legend i.ks-square, .sw.ks-square { border-radius: 2px; }
+.legend i.ks-diamond, .sw.ks-diamond { border-radius: 1px; transform: rotate(45deg) scale(0.82); }
+.legend i.ks-triangle, .sw.ks-triangle { border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.rows .kind { display: flex; align-items: baseline; gap: 6px; padding: 3px 6px; }
+.rows .kind .amt { margin-left: auto; }
+dl.facts dt.wide, dl.facts dd.wide { grid-column: 1 / -1; }
+dl.facts dd.wide { text-align: left; margin-bottom: 4px; }
+dl.facts summary { cursor: pointer; color: var(--hover); }
+.rows .rel { margin: 10px 0 2px; font-size: 12px; color: var(--muted); }
+.rows .rel b { color: var(--ink); font-weight: 600; }
+.zoom { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 4px; }
+.zoom button { min-width: 30px; height: 30px; border: 1px solid var(--line); background: var(--panel); border-radius: 7px; cursor: pointer; padding: 0 8px; }
+.tip { position: absolute; pointer-events: none; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,0.12); white-space: nowrap; transform: translate(12px, -50%); }
+.tip small { color: var(--muted); margin-left: 6px; }
+.keys { position: fixed; z-index: 10; right: 16px; bottom: 56px; width: min(380px, calc(100% - 32px)); max-height: 70vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 12px 36px rgba(0,0,0,0.2); padding: 12px 16px; }
+.keys h2 { font-size: 13px; margin: 0 0 8px; }
+.keys dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; margin: 0; font-size: 12px; }
+.keys dt { font-family: var(--mono); white-space: nowrap; }
+.keys dd { margin: 0; color: var(--muted); }
+.busy { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 13px; pointer-events: none; }
+@media (max-width: 900px) {
+  .panes { flex-direction: column; }
+  .stage { flex: 1 1 58%; }
+  .side { flex: 0 0 42%; border-left: 0; border-top: 1px solid var(--line); }
+  .finder { flex: 1 1 140px; }
+  .top { gap: 10px; padding: 0 10px; }
+  .legend { display: none; }
+}
+@media (max-width: 560px) { .title { display: none; } }
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><span class="mark">Mycylic</span><span class="title" id="title"></span></div>
+  <div class="finder" role="search">
+    <input id="find" type="search" placeholder="Find an address or name" autocomplete="off" spellcheck="false"
+           aria-label="Find an address or name" aria-controls="results" aria-expanded="false" aria-autocomplete="list" role="combobox">
+    <kbd aria-hidden="true">/</kbd>
+    <div id="results" class="results" role="listbox" hidden></div>
+  </div>
+  <a id="badge" class="badge" target="_blank" rel="noopener"></a>
+</header>
+<main class="panes">
+  <section class="stage" aria-label="Graph">
+    <canvas id="map" tabindex="0" role="application" aria-roledescription="graph"
+            aria-label="Holders and transfers. Arrow keys step between connected accounts."></canvas>
+    <div id="busy" class="busy" hidden></div>
+    <div id="tip" class="tip" hidden></div>
+    <p id="note" class="note"></p>
+    <ul class="legend" aria-label="Key">
+      <li><i class="k-address"></i>Address</li>
+      <li><i class="k-contract"></i>Contract</li>
+      <li><i class="k-exchange"></i>Exchange</li>
+      <li><i class="k-token"></i>Token</li>
+      <li><i class="k-pick"></i>Picked</li>
+    </ul>
+    <div class="zoom" role="group" aria-label="Zoom">
+      <button type="button" id="zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+      <button type="button" id="zoom-out" aria-label="Zoom out" title="Zoom out (−)">&minus;</button>
+      <button type="button" id="fit" title="Fit the graph to the window (0)">Fit</button>
+      <button type="button" data-keys aria-expanded="false" aria-controls="keys" aria-label="Keys and gestures" title="Keys and gestures (?)">?</button>
+    </div>
+  </section>
+  <aside class="side" aria-label="Details">
+    <nav id="trail" class="trail" aria-label="Where you have been" hidden></nav>
+    <div id="details" class="details" tabindex="-1"></div>
+  </aside>
+</main>
+<section id="keys" class="keys" role="dialog" aria-label="Keys and gestures" hidden>
+  <h2>Keys and gestures</h2>
+  <dl>
+    <dt>two-finger scroll</dt><dd>Move the graph</dd>
+    <dt>pinch, ⌘ scroll</dt><dd>Zoom about the pointer</dd>
+    <dt>drag</dt><dd>Move the graph; a flick glides on</dd>
+    <dt>drag a dot</dt><dd>Move that account; it stays where you put it</dd>
+    <dt>click</dt><dd>Pick an account; click empty space to clear</dd>
+    <dt>double-click</dt><dd>Zoom in, or frame an account</dd>
+    <dt>← ↑ → ↓</dt><dd>Step along the picked account's transfers</dd>
+    <dt>⇧ + arrows</dt><dd>Move the graph</dd>
+    <dt>+ − 0</dt><dd>Zoom in, out, fit</dd>
+    <dt>Enter</dt><dd>Frame the pick</dd>
+    <dt>Esc</dt><dd>Clear the pick</dd>
+    <dt>/</dt><dd>Find an address or name</dd>
+    <dt>⌘[ ⌘]</dt><dd>Back and forward through what you looked at</dd>
+    <dt>?</dt><dd>This card</dd>
+  </dl>
+</section>
+<script type="application/json" id="data">{"anchors":[],"built":"2026-12-05T11:36:17Z","explorers":{"base":"https://base.blockscout.com","eth":"https://eth.blockscout.com"},"hash":"0x31a81ec4e3f45d98c62e4954229ef4f028c602dc99900fdc4ee7c1e1a65533ca32c472d8bdc4887b11384a67118e08d05e497b9dbf49879dc995057d27a1bbbf","history":[{"changes":null,"created":"2026-12-05T11:35:22Z","edges":256,"hash":"0x31a81ec4e3f45d98c62e4954229ef4f028c602dc99900fdc4ee7c1e1a65533ca32c472d8bdc4887b11384a67118e08d05e497b9dbf49879dc995057d27a1bbbf","nodes":91}],"home":"https://github.com/EvanMcDowell31/mycylic","outside":[],"public":true,"ref":null,"served":false,"version":{"created":"2026-12-05T11:35:22Z","edges":[{"from":"beam-1-0","kind":"link","metadata":{"value":18},"relation":"scored","to":"aa-index-v5"},{"from":"beam-1-0","kind":"link","metadata":{"gap":19},"relation":"below","to":"claude-haiku-5-5"},{"from":"beam-1-0","kind":"link","metadata":{},"relation":"made-by","to":"lab-reflection"},{"from":"beam-1-0","kind":"link","metadata":{"gb":250},"relation":"too-big-for","to":"mac-studio"},{"from":"beam-1-0","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"beam-1-0","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"beam-1-0","kind":"link","metadata":{"gb":110.2},"relation":"fits-studio-at","to":"ternary"},{"from":"bitnet-b1-58-2b4t","kind":"link","metadata":{},"relation":"made-by","to":"lab-microsoft"},{"from":"bitnet-b1-58-2b4t","kind":"link","metadata":{},"relation":"uses","to":"ternary"},{"from":"blt","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"blt","kind":"link","metadata":{},"relation":"made-by","to":"lab-meta"},{"from":"bolmo","kind":"link","metadata":{"stem_points":16.5},"relation":"beats","to":"blt"},{"from":"bolmo","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"bolmo","kind":"link","metadata":{"size":"1B"},"relation":"beats","to":"h-net"},{"from":"bolmo","kind":"link","metadata":{},"relation":"made-by","to":"lab-ai2"},{"from":"bolmo","kind":"link","metadata":{"how":"byteified"},"relation":"derived-from","to":"olmo-3-7b"},{"from":"bonsai-2-27b","kind":"link","metadata":{},"relation":"successor-of","to":"bonsai-27b-gen1"},{"from":"bonsai-2-27b","kind":"link","metadata":{"hard":"10/10"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"bonsai-2-27b","kind":"link","metadata":{"agent_step_s":36,"coding":"8/8","hard":"10/10","irie_runs_as_agent":true,"mikael_balanced_pct":85,"route_pct":78,"writes_tok_s":45},"relation":"benched","to":"irie-bench"},{"from":"bonsai-2-27b","kind":"link","metadata":{},"relation":"made-by","to":"lab-prismml"},{"from":"bonsai-2-27b","kind":"link","metadata":{"gb":8.3},"relation":"runs-on","to":"mac-studio"},{"from":"bonsai-2-27b","kind":"link","metadata":{"how":"ternary compression","kept":"98.2%"},"relation":"derived-from","to":"qwen3-8-27b"},{"from":"bonsai-2-27b","kind":"link","metadata":{},"relation":"uses","to":"ternary"},{"from":"bonsai-2-27b","kind":"link","metadata":{"gb":54},"relation":"fits-studio-at","to":"width-16"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{},"relation":"successor-of","to":"bonsai-2-27b"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{},"relation":"made-by","to":"lab-prismml"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{"gb":5.9},"relation":"fits","to":"mac-studio"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{"agentic_avg":"54.2 vs 60.5","how":"ternary compression"},"relation":"derived-from","to":"qwen3-8-27b"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{},"relation":"uses","to":"ternary"},{"from":"bonsai-2-5-27b","kind":"link","metadata":{"gb":54},"relation":"fits-studio-at","to":"width-16"},{"from":"bonsai-2-small","kind":"link","metadata":{},"relation":"made-by","to":"lab-prismml"},{"from":"bonsai-2-small","kind":"link","metadata":{"how":"ternary compression"},"relation":"derived-from","to":"qwen3-5"},{"from":"bonsai-2-small","kind":"link","metadata":{},"relation":"uses","to":"ternary"},{"from":"bonsai-27b-gen1","kind":"link","metadata":{},"relation":"made-by","to":"lab-prismml"},{"from":"bonsai-27b-gen1","kind":"link","metadata":{"build":"Bonsai 27B 1-bit, 1.125 bits"},"relation":"uses","to":"one-bit"},{"from":"bonsai-27b-gen1","kind":"link","metadata":{"how":"ternary and 1-bit compression"},"relation":"derived-from","to":"qwen3-6-27b"},{"from":"bonsai-27b-gen1","kind":"link","metadata":{},"relation":"uses","to":"ternary"},{"from":"claude-fable-5-2","kind":"link","metadata":{"value":65},"relation":"scored","to":"aa-index-v5"},{"from":"claude-haiku-5-5","kind":"link","metadata":{"value":37},"relation":"scored","to":"aa-index-v5"},{"from":"claude-haiku-5-5","kind":"link","metadata":{"gap":18},"relation":"below","to":"claude-sonnet-5-5"},{"from":"claude-haiku-5-5","kind":"link","metadata":{"coding":"8/8","hard":"5/5"},"relation":"benched","to":"irie-bench"},{"from":"claude-opus-5-5","kind":"link","metadata":{"value":59},"relation":"scored","to":"aa-index-v5"},{"from":"claude-opus-5-5","kind":"link","metadata":{"gap":6},"relation":"below","to":"claude-fable-5-2"},{"from":"claude-opus-5-5","kind":"link","metadata":{"coding":"8/8","hard":"5/5"},"relation":"benched","to":"irie-bench"},{"from":"claude-sonnet-5-5","kind":"link","metadata":{"value":55},"relation":"scored","to":"aa-index-v5"},{"from":"claude-sonnet-5-5","kind":"link","metadata":{"gap":4},"relation":"below","to":"claude-opus-5-5"},{"from":"claude-sonnet-5-5","kind":"link","metadata":{"coding":"8/8","hard":"4/5"},"relation":"benched","to":"irie-bench"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{"setting":"max","value":32},"relation":"scored","to":"aa-index-v5"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{"gap":5},"relation":"below","to":"claude-haiku-5-5"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-deepseek"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{"gb":276},"relation":"too-big-for","to":"mac-studio"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"deepseek-v4-1-flash","kind":"link","metadata":{"gb":121.4},"relation":"fits-studio-at","to":"ternary"},{"from":"deepseek-v4-pro","kind":"link","metadata":{"setting":"max","value":23},"relation":"scored","to":"aa-index-v5"},{"from":"deepseek-v4-pro","kind":"link","metadata":{"gap":14},"relation":"below","to":"claude-haiku-5-5"},{"from":"deepseek-v4-pro","kind":"link","metadata":{},"relation":"made-by","to":"lab-deepseek"},{"from":"deepseek-v4-pro","kind":"link","metadata":{"gb":800},"relation":"too-big-for","to":"mac-studio"},{"from":"deepseek-v4-pro","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"deepseek-v4-pro","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"dory-4b","kind":"link","metadata":{},"relation":"runs-on","to":"asahi"},{"from":"dory-4b","kind":"link","metadata":{"coding":"1/8","irie_runs_as_agent":true,"mikael_balanced_pct":50,"route_pct":37},"relation":"benched","to":"irie-bench"},{"from":"dory-4b","kind":"link","metadata":{},"relation":"made-by","to":"lab-nvidia"},{"from":"dory-4b","kind":"link","metadata":{},"relation":"uses","to":"looped"},{"from":"dory-4b","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"dory-byte","kind":"link","metadata":{},"relation":"follows","to":"bolmo"},{"from":"dory-byte","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"dory-byte","kind":"link","metadata":{"how":"Bolmo's recipe (planned)"},"relation":"derived-from","to":"dory-4b"},{"from":"dory-byte","kind":"link","metadata":{},"relation":"made-by","to":"lab-irie-models"},{"from":"ernie-5-5-flash","kind":"link","metadata":{"value":31},"relation":"scored","to":"aa-index-v5"},{"from":"ernie-5-5-flash","kind":"link","metadata":{"gap":6},"relation":"below","to":"claude-haiku-5-5"},{"from":"ernie-5-5-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-baidu"},{"from":"ernie-5-5-flash","kind":"link","metadata":{"gb":140},"relation":"too-big-for","to":"mac-studio"},{"from":"ernie-5-5-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"ernie-5-5-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"ernie-5-5-flash","kind":"link","metadata":{"gb":72.1},"relation":"fits-studio-at","to":"width-2"},{"from":"evabyte","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"flint-gguf","kind":"link","metadata":{"hard":"3/5"},"relation":"below-on-tasks","to":"claude-haiku-5-5"},{"from":"flint-gguf","kind":"link","metadata":{},"relation":"other-build-of","to":"flint-mlx"},{"from":"flint-gguf","kind":"link","metadata":{"agent_step_s":17,"coding":"7/8","hard":"3/5","irie_runs_as_agent":true,"mikael_balanced_pct":8,"route_pct":50,"writes_tok_s":40},"relation":"benched","to":"irie-bench"},{"from":"flint-gguf","kind":"link","metadata":{},"relation":"made-by","to":"lab-recursive"},{"from":"flint-gguf","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"flint-mlx","kind":"link","metadata":{"hard":"8/10"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"flint-mlx","kind":"link","metadata":{"agent_step_s":8,"coding":"8/8","hard":"8/10","irie_runs_as_agent":false,"mikael_balanced_pct":7,"route_pct":47,"writes_tok_s":92},"relation":"benched","to":"irie-bench"},{"from":"flint-mlx","kind":"link","metadata":{},"relation":"made-by","to":"lab-recursive"},{"from":"flint-mlx","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"glm-5-3","kind":"link","metadata":{"setting":"max","value":32},"relation":"scored","to":"aa-index-v5"},{"from":"glm-5-3","kind":"link","metadata":{"gap":5},"relation":"below","to":"claude-haiku-5-5"},{"from":"glm-5-3","kind":"link","metadata":{},"relation":"made-by","to":"lab-z-ai"},{"from":"glm-5-3","kind":"link","metadata":{"gb":377},"relation":"too-big-for","to":"mac-studio"},{"from":"glm-5-3","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"glm-5-3","kind":"link","metadata":{"gb":105.9},"relation":"fits-studio-at","to":"one-bit"},{"from":"glm-5-3","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"glm-5-3-flash","kind":"link","metadata":{"setting":"max","value":28},"relation":"scored","to":"aa-index-v5"},{"from":"glm-5-3-flash","kind":"link","metadata":{"gap":9},"relation":"below","to":"claude-haiku-5-5"},{"from":"glm-5-3-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-z-ai"},{"from":"glm-5-3-flash","kind":"link","metadata":{"gb":160},"relation":"too-big-for","to":"mac-studio"},{"from":"glm-5-3-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"glm-5-3-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"glm-5-3-flash","kind":"link","metadata":{"gb":82.4},"relation":"fits-studio-at","to":"width-2"},{"from":"gpt-oss-120b","kind":"link","metadata":{"setting":"high","value":4},"relation":"scored","to":"aa-index-v5"},{"from":"gpt-oss-120b","kind":"link","metadata":{"gap":33},"relation":"below","to":"claude-haiku-5-5"},{"from":"gpt-oss-120b","kind":"link","metadata":{"hard":"5/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"gpt-oss-120b","kind":"link","metadata":{"agent_step_s":17,"coding":"8/8","hard":"5/5","irie_runs_as_agent":true,"mikael_balanced_pct":50,"route_pct":48,"writes_tok_s":96},"relation":"benched","to":"irie-bench"},{"from":"gpt-oss-120b","kind":"link","metadata":{},"relation":"made-by","to":"lab-openai"},{"from":"gpt-oss-120b","kind":"link","metadata":{"gb":63},"relation":"runs-on","to":"mac-studio"},{"from":"gpt-oss-120b","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"gpt-oss-120b","kind":"link","metadata":{"gb":124.3},"relation":"fits-studio-at","to":"width-8"},{"from":"granite-4-2-30b","kind":"link","metadata":{"hard":"4/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"granite-4-2-30b","kind":"link","metadata":{"agent_step_s":49,"coding":"8/8","hard":"4/5","irie_runs_as_agent":true,"mikael_balanced_pct":66,"route_pct":43,"writes_tok_s":28},"relation":"benched","to":"irie-bench"},{"from":"granite-4-2-30b","kind":"link","metadata":{},"relation":"made-by","to":"lab-ibm"},{"from":"granite-4-2-30b","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"h-net","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"inkling-2-mini","kind":"link","metadata":{"value":20},"relation":"scored","to":"aa-index-v5"},{"from":"inkling-2-mini","kind":"link","metadata":{"gap":17},"relation":"below","to":"claude-haiku-5-5"},{"from":"inkling-2-mini","kind":"link","metadata":{"hard":"5/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"inkling-2-mini","kind":"link","metadata":{"agent_step_s":53,"coding":"8/8","hard":"5/5","irie_runs_as_agent":true,"writes_tok_s":45},"relation":"benched","to":"irie-bench"},{"from":"inkling-2-mini","kind":"link","metadata":{},"relation":"made-by","to":"lab-thinking-machines"},{"from":"inkling-2-mini","kind":"link","metadata":{},"relation":"uses","to":"looped"},{"from":"inkling-2-mini","kind":"link","metadata":{"gb":19},"relation":"runs-on","to":"mac-studio"},{"from":"inkling-2-mini","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"inkling-2-mini","kind":"link","metadata":{"gb":52},"relation":"fits-studio-at","to":"width-16"},{"from":"inkling-2-mini-mlx","kind":"link","metadata":{"hard":"5/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"inkling-2-mini-mlx","kind":"link","metadata":{},"relation":"other-build-of","to":"inkling-2-mini"},{"from":"inkling-2-mini-mlx","kind":"link","metadata":{"agent_step_s":10,"coding":"8/8","hard":"5/5","irie_runs_as_agent":false,"writes_tok_s":82},"relation":"benched","to":"irie-bench"},{"from":"inkling-2-mini-mlx","kind":"link","metadata":{},"relation":"made-by","to":"lab-thinking-machines"},{"from":"inkling-2-mini-mlx","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"inkling-2-small","kind":"link","metadata":{"value":31},"relation":"scored","to":"aa-index-v5"},{"from":"inkling-2-small","kind":"link","metadata":{"gap":6},"relation":"below","to":"claude-haiku-5-5"},{"from":"inkling-2-small","kind":"link","metadata":{},"relation":"made-by","to":"lab-thinking-machines"},{"from":"inkling-2-small","kind":"link","metadata":{"gb":297},"relation":"too-big-for","to":"mac-studio"},{"from":"inkling-2-small","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"inkling-2-small","kind":"link","metadata":{"gb":83.5},"relation":"fits-studio-at","to":"one-bit"},{"from":"inkling-2-small","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"k2-horizon-32b","kind":"link","metadata":{"value":14},"relation":"scored","to":"aa-index-v5"},{"from":"k2-horizon-32b","kind":"link","metadata":{"gap":23},"relation":"below","to":"claude-haiku-5-5"},{"from":"k2-horizon-32b","kind":"link","metadata":{},"relation":"made-by","to":"lab-institute-of-foundation-models"},{"from":"k2-horizon-32b","kind":"link","metadata":{"gb":16},"relation":"fits","to":"mac-studio"},{"from":"k2-horizon-32b","kind":"link","metadata":{"gb":64},"relation":"fits-studio-at","to":"width-16"},{"from":"k2-horizon-375b","kind":"link","metadata":{"value":18},"relation":"scored","to":"aa-index-v5"},{"from":"k2-horizon-375b","kind":"link","metadata":{"gap":19},"relation":"below","to":"claude-haiku-5-5"},{"from":"k2-horizon-375b","kind":"link","metadata":{},"relation":"made-by","to":"lab-institute-of-foundation-models"},{"from":"k2-horizon-375b","kind":"link","metadata":{"gb":188},"relation":"too-big-for","to":"mac-studio"},{"from":"k2-horizon-375b","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"k2-horizon-375b","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"k2-horizon-375b","kind":"link","metadata":{"gb":96.6},"relation":"fits-studio-at","to":"width-2"},{"from":"kimi-k3","kind":"link","metadata":{"setting":"low; max not indexed","value":17},"relation":"scored","to":"aa-index-v5"},{"from":"kimi-k3","kind":"link","metadata":{"gap":20},"relation":"below","to":"claude-haiku-5-5"},{"from":"kimi-k3","kind":"link","metadata":{},"relation":"made-by","to":"lab-moonshot-ai"},{"from":"kimi-k3","kind":"link","metadata":{"gb":1560},"relation":"runs-on","to":"mac-studio"},{"from":"kimi-k3","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"kimi-k3","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{"value":47},"relation":"scored","to":"aa-index-v5"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{"gap":10},"relation":"above","to":"claude-haiku-5-5"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{"gap":8},"relation":"below","to":"claude-sonnet-5-5"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{},"relation":"successor-of","to":"kimi-k3"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{},"relation":"made-by","to":"lab-moonshot-ai"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{"gb":1400},"relation":"too-big-for","to":"mac-studio"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"kimi-k3-1-pro","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"ling-3-1-flash","kind":"link","metadata":{"value":30},"relation":"scored","to":"aa-index-v5"},{"from":"ling-3-1-flash","kind":"link","metadata":{"gap":7},"relation":"below","to":"claude-haiku-5-5"},{"from":"ling-3-1-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-inclusionai"},{"from":"ling-3-1-flash","kind":"link","metadata":{"gb":280},"relation":"too-big-for","to":"mac-studio"},{"from":"ling-3-1-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"ling-3-1-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"ling-3-1-flash","kind":"link","metadata":{"gb":123.2},"relation":"fits-studio-at","to":"ternary"},{"from":"ling-3-2-air","kind":"link","metadata":{"value":23},"relation":"scored","to":"aa-index-v5"},{"from":"ling-3-2-air","kind":"link","metadata":{"gap":14},"relation":"below","to":"claude-haiku-5-5"},{"from":"ling-3-2-air","kind":"link","metadata":{},"relation":"made-by","to":"lab-inclusionai"},{"from":"ling-3-2-air","kind":"link","metadata":{"gb":62},"relation":"fits","to":"mac-studio"},{"from":"ling-3-2-air","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"ling-3-2-air","kind":"link","metadata":{"gb":65.9},"relation":"fits-studio-at","to":"width-4"},{"from":"mimo-v2-6-distill-9b","kind":"link","metadata":{"hard":"4/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"mimo-v2-6-distill-9b","kind":"link","metadata":{"agent_step_s":10,"coding":"8/8","hard":"4/5","irie_runs_as_agent":false,"mikael_balanced_pct":49,"route_pct":35,"writes_tok_s":83},"relation":"benched","to":"irie-bench"},{"from":"mimo-v2-6-distill-9b","kind":"link","metadata":{},"relation":"made-by","to":"lab-xiaomi"},{"from":"mimo-v2-6-distill-9b","kind":"link","metadata":{},"relation":"runs-on","to":"mac-studio"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{"value":27},"relation":"scored","to":"aa-index-v5"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{"gap":10},"relation":"below","to":"claude-haiku-5-5"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-xiaomi"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{"gb":155},"relation":"too-big-for","to":"mac-studio"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"mimo-v2-6-flash","kind":"link","metadata":{"gb":79.6},"relation":"fits-studio-at","to":"width-2"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{"value":30},"relation":"scored","to":"aa-index-v5"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{"gap":7},"relation":"below","to":"claude-haiku-5-5"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{},"relation":"made-by","to":"lab-xiaomi"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{"gb":500},"relation":"too-big-for","to":"mac-studio"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"mimo-v2-6-pro","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{"value":29},"relation":"scored","to":"aa-index-v5"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{"gap":8},"relation":"below","to":"claude-haiku-5-5"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{},"relation":"made-by","to":"lab-minimax"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{"gb":214},"relation":"too-big-for","to":"mac-studio"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"minimax-m3-1-flash","kind":"link","metadata":{"gb":110.2},"relation":"fits-studio-at","to":"width-2"},{"from":"mistral-large-4","kind":"link","metadata":{"setting":"high","value":26},"relation":"scored","to":"aa-index-v5"},{"from":"mistral-large-4","kind":"link","metadata":{"gap":11},"relation":"below","to":"claude-haiku-5-5"},{"from":"mistral-large-4","kind":"link","metadata":{},"relation":"made-by","to":"lab-mistral"},{"from":"mistral-large-4","kind":"link","metadata":{"gb":550},"relation":"too-big-for","to":"mac-studio"},{"from":"mistral-large-4","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"mistral-large-4","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"muse-glimmer","kind":"link","metadata":{"setting":"high","value":6},"relation":"scored","to":"aa-index-v5"},{"from":"muse-glimmer","kind":"link","metadata":{"gap":31},"relation":"below","to":"claude-haiku-5-5"},{"from":"muse-glimmer","kind":"link","metadata":{"hard":"5/5"},"relation":"matches-on-tasks","to":"claude-haiku-5-5"},{"from":"muse-glimmer","kind":"link","metadata":{"agent_step_s":38,"coding":"8/8","hard":"5/5","irie_runs_as_agent":true,"writes_tok_s":31},"relation":"benched","to":"irie-bench"},{"from":"muse-glimmer","kind":"link","metadata":{},"relation":"made-by","to":"lab-meta"},{"from":"muse-glimmer","kind":"link","metadata":{"gb":18.2},"relation":"runs-on","to":"mac-studio"},{"from":"muse-glimmer","kind":"link","metadata":{"gb":60},"relation":"fits-studio-at","to":"width-16"},{"from":"muse-spark-open","kind":"link","metadata":{"setting":"xhigh","value":25},"relation":"scored","to":"aa-index-v5"},{"from":"muse-spark-open","kind":"link","metadata":{"gap":12},"relation":"below","to":"claude-haiku-5-5"},{"from":"muse-spark-open","kind":"link","metadata":{},"relation":"made-by","to":"lab-meta"},{"from":"muse-spark-open","kind":"link","metadata":{"gb":408},"relation":"too-big-for","to":"mac-studio"},{"from":"muse-spark-open","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"muse-spark-open","kind":"link","metadata":{"gb":114.8},"relation":"fits-studio-at","to":"one-bit"},{"from":"muse-spark-open","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"nanbeige-4-3-33b","kind":"link","metadata":{"value":20},"relation":"scored","to":"aa-index-v5"},{"from":"nanbeige-4-3-33b","kind":"link","metadata":{"gap":17},"relation":"below","to":"claude-haiku-5-5"},{"from":"nanbeige-4-3-33b","kind":"link","metadata":{},"relation":"made-by","to":"lab-nanbeige"},{"from":"nanbeige-4-3-33b","kind":"link","metadata":{"gb":16.5},"relation":"fits","to":"mac-studio"},{"from":"nanbeige-4-3-33b","kind":"link","metadata":{"gb":66},"relation":"fits-studio-at","to":"width-16"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{"value":14},"relation":"scored","to":"aa-index-v5"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{"gap":23},"relation":"below","to":"claude-haiku-5-5"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{},"relation":"made-by","to":"lab-nvidia"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{"gb":60},"relation":"fits","to":"mac-studio"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"nemotron-3-5-super-vl","kind":"link","metadata":{"gb":127.5},"relation":"fits-studio-at","to":"width-8"},{"from":"qwen3-8-27b","kind":"link","metadata":{"setting":"xhigh","value":20},"relation":"scored","to":"aa-index-v5"},{"from":"qwen3-8-27b","kind":"link","metadata":{"gap":17},"relation":"below","to":"claude-haiku-5-5"},{"from":"qwen3-8-27b","kind":"link","metadata":{},"relation":"made-by","to":"lab-alibaba"},{"from":"qwen3-8-27b","kind":"link","metadata":{"gb":54},"relation":"fits-studio-at","to":"width-16"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{"value":28},"relation":"scored","to":"aa-index-v5"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{"gap":9},"relation":"below","to":"claude-haiku-5-5"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{},"relation":"made-by","to":"lab-alibaba"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{"gb":93},"relation":"fits","to":"mac-studio"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{},"relation":"sibling-of","to":"qwen3-8-27b"},{"from":"qwen3-8-flash-next","kind":"link","metadata":{"gb":95.6},"relation":"fits-studio-at","to":"width-4"},{"from":"step-5-preview","kind":"link","metadata":{"value":29},"relation":"scored","to":"aa-index-v5"},{"from":"step-5-preview","kind":"link","metadata":{"gap":8},"relation":"below","to":"claude-haiku-5-5"},{"from":"step-5-preview","kind":"link","metadata":{},"relation":"made-by","to":"lab-stepfun"},{"from":"step-5-preview","kind":"link","metadata":{"gb":300},"relation":"too-big-for","to":"mac-studio"},{"from":"step-5-preview","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"step-5-preview","kind":"link","metadata":{"gb":84.4},"relation":"fits-studio-at","to":"one-bit"},{"from":"step-5-preview","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"tencent-hy4","kind":"link","metadata":{"value":35},"relation":"scored","to":"aa-index-v5"},{"from":"tencent-hy4","kind":"link","metadata":{"gap":2},"relation":"below","to":"claude-haiku-5-5"},{"from":"tencent-hy4","kind":"link","metadata":{},"relation":"made-by","to":"lab-tencent"},{"from":"tencent-hy4","kind":"link","metadata":{"gb":387},"relation":"too-big-for","to":"mac-studio"},{"from":"tencent-hy4","kind":"link","metadata":{},"relation":"uses","to":"mixture-of-experts"},{"from":"tencent-hy4","kind":"link","metadata":{"gb":108.8},"relation":"fits-studio-at","to":"one-bit"},{"from":"tencent-hy4","kind":"link","metadata":{},"relation":"needs","to":"streaming"},{"from":"tfree-hat","kind":"link","metadata":{},"relation":"uses","to":"byte-level"},{"from":"tfree-hat","kind":"link","metadata":{},"relation":"made-by","to":"lab-aleph-alpha"},{"from":"tfree-hat","kind":"link","metadata":{"how":"tokenizer replaced by byte encoders"},"relation":"derived-from","to":"llama-3-1"}],"format":"mycylic/2","nodes":[{"id":"aa-index-v5","kind":"item","label":"Artificial Analysis Intelligence Index v5.0.2","metadata":{"kind":"benchmark","seen":"1 Dec 2026","url":"https://artificialanalysis.ai/models/open-source"},"tags":[]},{"id":"asahi","kind":"item","label":"Asahi MacBook Pro (M2 Pro, 16 GB)","metadata":{"gpu_gb":7.6,"kind":"machine"},"tags":[]},{"id":"beam-1-0","kind":"item","label":"Beam 1.0","metadata":{"aa_index":18,"active_b":23,"gb":250,"gb_how":"4 bits a weight","kind":"model","params_b":501,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"bitnet-b1-58-2b4t","kind":"item","label":"BitNet b1.58 2B4T","metadata":{"kept":"Beats an INT4 Qwen2.5 1.5B, says Microsoft. Still Microsoft's largest natively trained 1-bit model.","kind":"model","on_the_studio":"No.","size":"ternary, 2.4B parameters","who":"Microsoft, Apr 2025"},"tags":[]},{"id":"blt","kind":"item","label":"BLT 1B and 7B","metadata":{"compares":"Bolmo 7B beats BLT 7B by 16.5 points on STEM tasks.","kind":"model","made_from":"trained on bytes","size":"1B, 7B","who":"Meta, paper Dec 2024"},"tags":[]},{"id":"bolmo","kind":"item","label":"Bolmo 1B and 7B","metadata":{"compares":"7B close to Olmo 3 7B overall; character tasks 75.1 against 56.0; IFEval 67.4 against 66.9 after merging.","kind":"model","made_from":"Olmo 3, byteified","note":"Apache 2.0. Ai2 also lists byteified Qwen and Llama 3 8B builds (Bwen-8B, Llama-3-Blama-8B). The recipe irie-models' byte-level Dory follows.","size":"1B, 7B","who":"Ai2, Dec 2025; in Nature 7 Oct 2026"},"tags":[]},{"id":"bonsai-2-27b","kind":"item","label":"Bonsai 2 27B","metadata":{"gb":8.3,"gb_how":"Ollama's Q2_0 build, Irie's +local","kept":"98.2% of its base's aggregate (83.9 against 85.4), says PrismML. Irie's bench: 13 of 13 tasks, judgment 85%.","kind":"model","note":"ternary Qwen3.8 27B; not indexed, its base's 20 shown","on_the_studio":"Yes: Irie's +local.","params_b":27,"size":"ternary, 1.76 bits a weight, 5.9 GB (Ollama's build 8.3 GB)","where":"On the Studio now","who":"PrismML, 17 Sep 2026"},"tags":[]},{"id":"bonsai-2-5-27b","kind":"item","label":"Ternary Bonsai 2.5 27B","metadata":{"gb":5.9,"gb_how":"PrismML's GGUF","kept":"Agentic coding average 54.2 against 60.5 at full precision (90%); Bonsai 2 had 37.9. SWE-bench Verified 75.6 against 80.6. PrismML's own numbers.","kind":"model","note":"ternary Qwen3.8 27B for agentic coding (24 Nov 2026); not indexed, its base's 20 shown","on_the_studio":"Not yet. The next to try for +local.","params_b":27,"size":"ternary, about 5.9 GB","where":"Fits the Studio, not tried yet","who":"PrismML, 24 Nov 2026"},"tags":[]},{"id":"bonsai-2-small","kind":"item","label":"Ternary Bonsai 2 2B, 4B, 9B","metadata":{"kept":"Match or beat full precision on 19 benchmarks, says PrismML.","kind":"model","on_the_studio":"No.","size":"0.43, 0.95 and 2.0 GB","who":"PrismML, 15 Oct 2026"},"tags":[]},{"id":"bonsai-27b-gen1","kind":"item","label":"Bonsai 27B, first generation","metadata":{"kept":"94.6% (ternary) and 89.5% (1-bit) of full precision, says PrismML. An independent 98-question test: 82.9% for the 1-bit build against 94.2% for its base.","kind":"model","on_the_studio":"No. Bonsai 2 replaced it.","size":"ternary 1.71 bits, 5.9 GB; 1-bit 1.125 bits, 3.9 GB","who":"PrismML"},"tags":[]},{"id":"byte-level","kind":"item","label":"Byte-level: no tokenizer","metadata":{"kind":"technique"},"tags":[]},{"id":"claude-fable-5-2","kind":"item","label":"Claude Fable 5.2","metadata":{"aa_index":65,"kind":"claude-tier"},"tags":[]},{"id":"claude-haiku-5-5","kind":"item","label":"Claude Haiku 5.5","metadata":{"aa_index":37,"irie_hard":"5/5","kind":"claude-tier"},"tags":[]},{"id":"claude-opus-5-5","kind":"item","label":"Claude Opus 5.5","metadata":{"aa_index":59,"irie_hard":"5/5","kind":"claude-tier"},"tags":[]},{"id":"claude-sonnet-5-5","kind":"item","label":"Claude Sonnet 5.5","metadata":{"aa_index":55,"irie_hard":"4/5","kind":"claude-tier"},"tags":[]},{"id":"deepseek-v4-1-flash","kind":"item","label":"DeepSeek V4.1 Flash 1017","metadata":{"aa_index":32,"aa_setting":"max","active_b":16,"gb":276,"gb_how":"4 bits a weight","kind":"model","params_b":552,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"deepseek-v4-pro","kind":"item","label":"DeepSeek V4 Pro 0813","metadata":{"aa_index":23,"aa_setting":"max","active_b":49,"gb":800,"gb_how":"4 bits a weight","kind":"model","params_b":1600,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"dory-4b","kind":"item","label":"Dory 4B","metadata":{"kind":"model","note":"looped; Irie's side-job model","params_b":4,"where":"On the Studio now"},"tags":[]},{"id":"dory-byte","kind":"item","label":"Byte-level Dory","metadata":{"compares":"Not trained yet: design and code done, stage 1 waits for the PC.","kind":"model","made_from":"Dory 4B, with Bolmo's recipe","size":"4B","who":"irie-models (designed Nov 2026)"},"tags":[]},{"id":"ernie-5-5-flash","kind":"item","label":"ERNIE 5.5 Flash Preview","metadata":{"aa_index":31,"active_b":14,"gb":140,"gb_how":"4 bits a weight","kind":"model","params_b":280,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"evabyte","kind":"item","label":"EvaByte 6.5B","metadata":{"compares":"One of the baselines in Bolmo's tables.","kind":"model","made_from":"trained on bytes","size":"6.5B","who":"2025"},"tags":[]},{"id":"flint-gguf","kind":"item","label":"Flint (GGUF build)","metadata":{"active_b":2.5,"kind":"model","params_b":39.8,"where":"On the Studio now"},"tags":[]},{"id":"flint-mlx","kind":"item","label":"Flint (MLX build)","metadata":{"active_b":2.5,"kind":"model","note":"SWE-bench Verified 74.2%, Terminal-Bench 2.1 54.9% (Recursive's own)","params_b":39.8,"where":"On the Studio now"},"tags":[]},{"id":"glm-5-3","kind":"item","label":"GLM-5.3","metadata":{"aa_index":32,"aa_setting":"max","active_b":40,"gb":377,"gb_how":"4 bits a weight","kind":"model","params_b":753,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"glm-5-3-flash","kind":"item","label":"GLM-5.3-Flash","metadata":{"aa_index":28,"aa_setting":"max","active_b":18,"gb":160,"gb_how":"4 bits a weight (101 GB at 2 bits)","kind":"model","params_b":320,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"gpt-oss-120b","kind":"item","label":"gpt-oss-120b","metadata":{"aa_index":4,"aa_setting":"high","active_b":5.1,"gb":63,"gb_how":"MXFP4 file, +studio","kind":"model","params_b":117,"where":"On the Studio now"},"tags":[]},{"id":"granite-4-2-30b","kind":"item","label":"Granite 4.2 30B","metadata":{"kind":"model","note":"listed on the index, not scored","params_b":29.3,"where":"On the Studio now"},"tags":[]},{"id":"h-net","kind":"item","label":"H-Net","metadata":{"compares":"Bolmo 1B beats it.","kind":"model","made_from":"trained on bytes, dynamic chunking","size":"small checkpoints; no 7B","who":"2025"},"tags":[]},{"id":"inkling-2-mini","kind":"item","label":"Inkling 2 Mini","metadata":{"aa_index":20,"active_b":5.4,"gb":19,"gb_how":"GGUF IQ4_NL file","kind":"model","params_b":26,"where":"On the Studio now"},"tags":[]},{"id":"inkling-2-mini-mlx","kind":"item","label":"Inkling 2 Mini (MLX build)","metadata":{"active_b":5.4,"kind":"model","params_b":26,"where":"On the Studio now"},"tags":[]},{"id":"inkling-2-small","kind":"item","label":"Inkling 2 Small","metadata":{"aa_index":31,"active_b":17,"gb":297,"gb_how":"4 bits a weight","kind":"model","params_b":594,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"irie-bench","kind":"item","label":"Irie's bench on the Studio","metadata":{"jobs":"8 coding and 5 hard fixtures through Claude Code; route, follow and Mikael judgment jobs","kind":"benchmark","seen":"1 Dec 2026"},"tags":[]},{"id":"k2-horizon-32b","kind":"item","label":"K2 Horizon 32B","metadata":{"aa_index":14,"gb":16,"gb_how":"4 bits a weight","kind":"model","params_b":32,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"k2-horizon-375b","kind":"item","label":"K2 Horizon 375B A23B","metadata":{"aa_index":18,"active_b":23,"gb":188,"gb_how":"4 bits a weight","kind":"model","params_b":375,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"kimi-k3","kind":"item","label":"Kimi K3","metadata":{"aa_index":17,"aa_setting":"low; max not indexed","active_b":104,"gb":1560,"gb_how":"the checkpoint, streamed from Hugging Face","kind":"model","note":"on hand as a text chat that streams its weights; not an agent","params_b":2800,"where":"On the Studio now"},"tags":[]},{"id":"kimi-k3-1-pro","kind":"item","label":"Kimi K3.1 Pro","metadata":{"aa_index":47,"active_b":104,"gb":1400,"gb_how":"4 bits a weight","kind":"model","params_b":2800,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"lab-ai2","kind":"item","label":"Ai2","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-aleph-alpha","kind":"item","label":"Aleph Alpha","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-alibaba","kind":"item","label":"Alibaba","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-baidu","kind":"item","label":"Baidu","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-deepseek","kind":"item","label":"DeepSeek","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-ibm","kind":"item","label":"IBM","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-inclusionai","kind":"item","label":"InclusionAI","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-institute-of-foundation-models","kind":"item","label":"Institute of Foundation Models","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-irie-models","kind":"item","label":"irie-models","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-meta","kind":"item","label":"Meta","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-microsoft","kind":"item","label":"Microsoft","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-minimax","kind":"item","label":"MiniMax","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-mistral","kind":"item","label":"Mistral","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-moonshot-ai","kind":"item","label":"Moonshot AI","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-nanbeige","kind":"item","label":"Nanbeige","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-nvidia","kind":"item","label":"NVIDIA","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-openai","kind":"item","label":"OpenAI","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-prismml","kind":"item","label":"PrismML","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-recursive","kind":"item","label":"Recursive","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-reflection","kind":"item","label":"Reflection","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-stepfun","kind":"item","label":"StepFun","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-tencent","kind":"item","label":"Tencent","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-thinking-machines","kind":"item","label":"Thinking Machines","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-xiaomi","kind":"item","label":"Xiaomi","metadata":{"kind":"maker"},"tags":[]},{"id":"lab-z-ai","kind":"item","label":"Z AI","metadata":{"kind":"maker"},"tags":[]},{"id":"ling-3-1-flash","kind":"item","label":"Ling 3.1 Flash 1019","metadata":{"aa_index":30,"active_b":25,"gb":280,"gb_how":"4 bits a weight","kind":"model","params_b":560,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"ling-3-2-air","kind":"item","label":"Ling-3.2-air","metadata":{"aa_index":23,"active_b":5.5,"gb":62,"gb_how":"4 bits a weight","kind":"model","params_b":124,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"llama-3-1","kind":"item","label":"Llama 3.1 8B and 70B","metadata":{"kind":"model"},"tags":[]},{"id":"looped","kind":"item","label":"Looped layers","metadata":{"kind":"technique"},"tags":[]},{"id":"mac-studio","kind":"item","label":"Mac Studio (M5 Max, 128 GB)","metadata":{"hugging_face_gb_s":0.05,"irie_model_budget_gb":91.6,"kind":"machine","peer_gb_s":"about 2 over Thunderbolt; 0.117 over today's 1 Gb/s Ethernet","ram_gb":128,"ssd_read_gb_s":11.9},"tags":[]},{"id":"mimo-v2-6-distill-9b","kind":"item","label":"MiMo V2.6 Distill 9B","metadata":{"kind":"model","params_b":9.4,"where":"On the Studio now"},"tags":[]},{"id":"mimo-v2-6-flash","kind":"item","label":"MiMo-V2.6-Flash","metadata":{"aa_index":27,"active_b":15,"gb":155,"gb_how":"4 bits a weight","kind":"model","params_b":309,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"mimo-v2-6-pro","kind":"item","label":"MiMo-V2.6-Pro","metadata":{"aa_index":30,"active_b":42,"gb":500,"gb_how":"4 bits a weight","kind":"model","params_b":1000,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"minimax-m3-1-flash","kind":"item","label":"MiniMax-M3.1-Flash","metadata":{"aa_index":29,"active_b":23,"gb":214,"gb_how":"4 bits a weight","kind":"model","params_b":428,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"mistral-large-4","kind":"item","label":"Mistral Large 4","metadata":{"aa_index":26,"aa_setting":"high","active_b":52,"gb":550,"gb_how":"4 bits a weight","kind":"model","params_b":1100,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"mixture-of-experts","kind":"item","label":"Mixture of experts","metadata":{"kind":"technique"},"tags":[]},{"id":"muse-glimmer","kind":"item","label":"Muse Glimmer","metadata":{"aa_index":6,"aa_setting":"high","gb":18.2,"gb_how":"Q4_K_M file","kind":"model","params_b":30,"where":"On the Studio now"},"tags":[]},{"id":"muse-spark-open","kind":"item","label":"Muse Spark Open","metadata":{"aa_index":25,"aa_setting":"xhigh","active_b":42,"gb":408,"gb_how":"4 bits a weight","kind":"model","params_b":816,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"nanbeige-4-3-33b","kind":"item","label":"Nanbeige4.3-33B","metadata":{"aa_index":20,"gb":16.5,"gb_how":"4 bits a weight","kind":"model","params_b":33,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"nemotron-3-5-super-vl","kind":"item","label":"Nemotron 3.5 Super VL","metadata":{"aa_index":14,"active_b":12,"gb":60,"gb_how":"4 bits a weight","kind":"model","params_b":120,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"olmo-3-7b","kind":"item","label":"Olmo 3 7B","metadata":{"kind":"model"},"tags":[]},{"id":"one-bit","kind":"item","label":"1-bit weights","metadata":{"bits_as_stored":1.125,"cost":"More loss than ternary at the same size; none published above 27B.","example":"Bonsai 1-bit","kind":"technique","most_params_in_128gb_b":910},"tags":[]},{"id":"qwen3-5","kind":"item","label":"Qwen3.5 family","metadata":{"kind":"model"},"tags":[]},{"id":"qwen3-6-27b","kind":"item","label":"Qwen3.6 27B","metadata":{"kind":"model"},"tags":[]},{"id":"qwen3-8-27b","kind":"item","label":"Qwen3.8 27B","metadata":{"aa_index":20,"aa_setting":"xhigh","gb":17.7,"gb_how":"Q4_K_M build","kind":"model","note":"the base of Bonsai 2 and 2.5","params_b":27,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"qwen3-8-flash-next","kind":"item","label":"Qwen3.8-Flash-Next","metadata":{"aa_index":28,"active_b":6,"gb":93,"gb_how":"Unsloth UD-IQ4_XS file","kind":"model","params_b":180,"where":"Fits the Studio, not tried yet"},"tags":[]},{"id":"step-5-preview","kind":"item","label":"Step 5 Preview","metadata":{"aa_index":29,"active_b":27,"gb":300,"gb_how":"4 bits a weight","kind":"model","params_b":600,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"streaming","kind":"item","label":"Weight streaming: RAM, SSD, peers, Hugging Face","metadata":{"kind":"technique"},"tags":[]},{"id":"tencent-hy4","kind":"item","label":"Tencent Hy4","metadata":{"aa_index":35,"active_b":50.2,"gb":387,"gb_how":"4 bits a weight","kind":"model","params_b":774,"where":"Too big for its RAM: streams only"},"tags":[]},{"id":"ternary","kind":"item","label":"Ternary weights (about 1.6-1.8 bits)","metadata":{"bits_as_stored":1.76,"cost":"Good only with PrismML's method, so far only on Qwen dense models up to 27B.","example":"Bonsai","kind":"technique","most_params_in_128gb_b":582},"tags":[]},{"id":"tfree-hat","kind":"item","label":"TFree-HAT 8B and 70B","metadata":{"compares":"The largest public tokenizer-free models.","kind":"model","made_from":"Llama 3.1, its tokenizer replaced by byte encoders","note":"Splits words by Unicode rules; licence allows research and education only.","size":"8B, 70B","who":"Aleph Alpha, Sep 2025 (paper Mar 2026)"},"tags":[]},{"id":"width-16","kind":"item","label":"16 (full precision) bits a weight","metadata":{"bits_as_stored":16,"cost":"No loss: what the public index measures.","example":"BF16","kind":"technique","most_params_in_128gb_b":64},"tags":[]},{"id":"width-2","kind":"item","label":"2 bits a weight","metadata":{"bits_as_stored":2.06,"cost":"A real loss: expect a score under the model's index.","example":"IQ2_XXS","kind":"technique","most_params_in_128gb_b":497},"tags":[]},{"id":"width-4","kind":"item","label":"4 bits a weight","metadata":{"bits_as_stored":4.25,"cost":"The usual local trade, a small loss. Every size in the chart above is at this width.","example":"Q4_K_M, IQ4_XS, MXFP4","kind":"technique","most_params_in_128gb_b":241},"tags":[]},{"id":"width-8","kind":"item","label":"8 bits a weight","metadata":{"bits_as_stored":8.5,"cost":"Close to no loss.","example":"Q8_0","kind":"technique","most_params_in_128gb_b":120},"tags":[]}],"parent":null,"source":{"file":"sha512:66926fbd3c55d753fa45c59d80c93645b21d7895c3af6de27aa9b5b4714ceb6c05ff4ee3a5d1389705ce70b2e0e851650cf01480c37ffd019fe68197409f04b1","format":"jgf/2","graph":{"directed":true,"id":"local-models-vs-claude-2026-12-01","label":"Local models against Claude's tiers, 1 Dec 2026","metadata":{"gb":"the file on hand where there is one, else total parameters at 4 bits a weight","made":"2026-12-01","public_index":"Artificial Analysis Intelligence Index v5.0.2, seen 1 Dec 2026","sources":["https://artificialanalysis.ai/models/open-source","https://artificialanalysis.ai/articles/artificial-analysis-intelligence-index-v5","https://artificialanalysis.ai/leaderboards/models","https://prismml.com/news/prismml-launches-ternary-bonsai-2-5-27b","https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF","https://prismml.com/news/bonsai-2-27b","https://finance.yahoo.com/technology/ai/articles/prismml-expands-bonsai-2-family-201400984.html","https://prismml.com/news/ternary-bonsai","https://huggingface.co/prism-ml/Bonsai-27B-mlx-1bit","https://wavect.io/blog/bonsai-27b-phone-local-ai-review/","https://arxiv.org/pdf/2504.12285","https://github.com/microsoft/BitNet","https://allenai.org/blog/bolmo","https://arxiv.org/html/2512.15586v2","https://www.nature.com/articles/s41586-026-11111-4","https://huggingface.co/Aleph-Alpha/llama-3_1-70b-tfree-hat-sft","https://arxiv.org/pdf/2603.15953v1"]},"type":"model-comparison"},"kind":"jgf","private":true,"title":"The models graph"}}}</script>
+<script>
+/* Mycylic's viewer: one page, vanilla JS, no dependencies. The motion and navigation follow the
+   markets-tree viewer: a two-finger scroll moves the paper, a pinch zooms about the pointer, the camera
+   flies and gives way to the hand, nodes are picked by distance, and every pick is a step in history. */
+(function () {
+  "use strict";
+  const DATA = JSON.parse(document.getElementById("data").textContent);
+  const V = DATA.version || { nodes: [], edges: [], source: {} };
+  const S = V.source || {}, T = S.token || {};
+  // A history kept elsewhere (Irie's zen): its states are the nodes, its steps the edges.
+  const ZEN = S.kind === "irie-zen";
+  // A graph read from a file (a JSON Graph): items and the links between them, each with its metadata.
+  const GEN = S.kind === "jgf";
+  const G = S.graph || {};
+  const TITLE = String(S.title || G.label || G.id || "Graph");
+  const DIRECTED = !GEN || G.directed !== false;
+  const WHAT = ZEN ? { one: "zen", many: "zens", graph: "Your zen's history", ties: "changes" }
+    : GEN ? { one: "node", many: "nodes", graph: TITLE, ties: "ties" }
+    : { one: "account", many: "accounts", graph: "Holders and transfers", ties: "transfers" };
+  const $ = (s, el) => (el || document).querySelector(s);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+  const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+  const now = () => performance.now();
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)");
+  const darkMq = window.matchMedia("(prefers-color-scheme: dark)");
+  const int = (v) => Number(v).toLocaleString("en-US");
+  const shortHash = (h) => (h ? h.slice(0, 8) + "…" + h.slice(-4) : "");
+  const shortName = (h) => (h ? h.slice(0, 13) + "…" + h.slice(-4) : ""); // sha512:6558a7…ef01
+  const when = (t) => String(t || "").replace("T", " ").replace(/:\d\dZ$/, " UTC"); // to the minute
+  function span(secs) { // how long, in the two largest units that matter
+    const units = [[31536000, "year"], [2592000, "month"], [604800, "week"], [86400, "day"], [3600, "hour"], [60, "minute"]];
+    const say = (v, u) => `${v} ${u}${v === 1 ? "" : "s"}`;
+    for (let i = 0; i < units.length; i++) {
+      const [d, u] = units[i];
+      if (secs < d) continue;
+      const v = Math.floor(secs / d), next = units[i + 1], rest = next ? Math.floor((secs - v * d) / next[0]) : 0;
+      return v < 10 && rest ? `${say(v, u)}, ${say(rest, next[1])}` : say(v, u);
+    }
+    return "under a minute";
+  }
+
+  // ---------- amounts: decimal strings of base units, shown with BigInt so nothing rounds ----------
+  const DEC = Number(T.decimals || 0), SYM = T.symbol || "";
+  function units(s) {
+    if (s == null) return "—";
+    let v;
+    try { v = BigInt(s); } catch (e) { return String(s); }
+    const base = 10n ** BigInt(DEC);
+    const whole = v / base, frac = v % base;
+    const places = whole >= 1000n ? 0 : whole >= 1n ? 2 : 6;
+    const f = DEC && places ? frac.toString().padStart(DEC, "0").slice(0, places).replace(/0+$/, "") : "";
+    const w = whole.toLocaleString("en-US");
+    if (whole === 0n && !f && v > 0n) return "<0." + "0".repeat(Math.max(0, places - 1)) + "1";
+    return f ? w + "." + f : w;
+  }
+  const amount = (s) => units(s) + (SYM ? " " + SYM : "");
+  const pct = (bps) => (bps == null ? "—" : (bps / 100).toLocaleString("en-US", { maximumFractionDigits: 2 }) + "%");
+  const sum = (list) => list.reduce((a, e) => a + BigInt(e.total), 0n).toString();
+  function lg10(s) { // log10 of a decimal string of any size
+    if (!s || s === "0") return 0;
+    const take = Math.min(15, s.length);
+    return s.length - take + Math.log10(Number(s.slice(0, take)));
+  }
+
+  // ---------- the graph ----------
+  const addrOf = (id) => id.slice(id.indexOf(":") + 1);
+  const chainOf = (id) => id.slice(0, id.indexOf(":"));
+  const nodes = V.nodes.map((n, i) => ({ ...n, i, x: 0, y: 0, vx: 0, vy: 0, ins: [], outs: [], tw: 0 }));
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  const edges = [];
+  const lanes = new Map(); // ties from one node to another, side by side: each bends a little further
+  for (const e of V.edges) {
+    const s = byId.get(e.from), t = byId.get(e.to);
+    if (!s || !t) continue;
+    const lane = lanes.get(s.i + ">" + t.i) || 0;
+    lanes.set(s.i + ">" + t.i, lane + 1);
+    const ed = { ...e, s, t, lane, lg: e.total != null ? lg10(e.total) : e.count != null ? Math.log10(1 + e.count) : 0 };
+    edges.push(ed);
+    s.outs.push(ed);
+    t.ins.push(ed);
+  }
+  const degree = (n) => n.ins.length + n.outs.length;
+  // A file's graph: each node's own kind, from its metadata. The three rarest kinds are its
+  // landmarks and take the three colours: past three, colours can't stay apart for colour-blind
+  // eyes when any two dots may sit side by side. The rest are neutral and told apart by shape,
+  // the most numerous a dot; past four of those, a dot in the "other kinds".
+  const kindOf = (n) => { const m = n.metadata || {}; const k = typeof m.kind === "string" ? m.kind : typeof m.type === "string" ? m.type : ""; return k.trim(); };
+  const KINDS = [];
+  if (GEN) {
+    const counts = new Map();
+    for (const n of nodes) { const k = kindOf(n); counts.set(k, (counts.get(k) || 0) + 1); }
+    const kinds = [...counts].filter(([k]) => k).map(([name, count]) => ({ name, count }));
+    const rarest = kinds.slice().sort((a, b) => a.count - b.count || a.name.localeCompare(b.name)).slice(0, 3);
+    rarest.forEach((k, i) => { k.colour = i + 1; k.shape = "circle"; });
+    const rest = kinds.filter((k) => !k.colour).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const SHAPES = ["circle", "square", "diamond", "triangle"];
+    rest.forEach((k, i) => { k.colour = 0; k.shape = SHAPES[i] || "circle"; k.other = i >= SHAPES.length; });
+    KINDS.push(...rarest, ...rest);
+    if (counts.has("")) KINDS.push({ name: "", count: counts.get(""), colour: 0, shape: "circle", other: true });
+    const byName = new Map(KINDS.map((k) => [k.name, k]));
+    for (const n of nodes) { const k = byName.get(kindOf(n)); n.kindName = k.name; n.colour = k.colour; n.shape = k.other ? "circle" : k.shape; }
+  }
+  const kindLabel = (name) => name || "no kind";
+  const tokenNode = nodes.find((n) => n.kind === "token") || null;
+  const isNull = (n) => /^0x0{40}$/.test(addrOf(n.id)) || /^0x0{36}dead$/i.test(addrOf(n.id));
+  const isExchange = (n) => n.tags.includes("exchange");
+  const isScam = (n) => n.tags.includes("scam");
+  const named = (n) => ZEN || GEN || (n.label && n.label.indexOf("…") < 0);
+  let maxShare = 1;
+  for (const n of nodes) if (n.share > maxShare) maxShare = n.share;
+  // A zen is sized by how long it was kept; the one in use now is still being kept.
+  const nowNode = ZEN ? byId.get(S.now) || null : null;
+  const since = ZEN ? Date.parse(S.since) / 1000 : 0;
+  const keptSecs = (n) => (n.kept || 0) + (n === nowNode && since ? Math.max(0, Date.now() / 1000 - since) : 0);
+  let maxKept = 1;
+  for (const n of nodes) if (n.kind === "state") maxKept = Math.max(maxKept, keptSecs(n));
+  let lgMin = Infinity, lgMax = -Infinity;
+  for (const e of edges) { if (e.lg < lgMin) lgMin = e.lg; if (e.lg > lgMax) lgMax = e.lg; }
+  // Area follows share of supply; accounts seen only in transfers are small dots.
+  function radius(n) {
+    if (GEN) return 3.5 + 1.9 * Math.sqrt(degree(n)); // the more ties, the bigger
+    if (n.kind === "state") return 5 + 15 * Math.sqrt(keptSecs(n) / maxKept);
+    if (n.kind === "token") return 11;
+    if (n.share == null) return 2.6;
+    return 3.2 + Math.sqrt(n.share) * 0.33;
+  }
+  for (const n of nodes) n.r = radius(n);
+  const edgeWidth = (e) => (GEN ? 1.1 : 0.6 + 2.6 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5));
+  function neighbours(n) {
+    const out = new Set();
+    for (const e of n.outs) if (e.t !== n) out.add(e.t);
+    for (const e of n.ins) if (e.s !== n) out.add(e.s);
+    return [...out];
+  }
+  // What the labels on the overview are chosen by, highest first; the rest show on hover or pick.
+  function labelPriority(n) {
+    if (GEN) return (n.colour ? 1e6 : 0) + degree(n); // landmarks always, as their colours need
+    if (n.kind === "token") return 1e9;
+    if (n.kind === "state") return keptSecs(n) + (n === nowNode ? 1e12 : 0);
+    return (n.share || 0) * 10 + (named(n) ? 400 : 0) + (n.ins.length + n.outs.length);
+  }
+
+  // ---------- layout: a force layout that settles once, then stays put ----------
+  // Velocity Verlet with Barnes–Hut repulsion, link springs and a pull to the middle, after d3-force
+  // (ISC). Each node starts where its id hashes to, so a node keeps roughly its place across versions.
+  function fnv(str) { let h = 2166136261 >>> 0; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h; }
+  function* layoutSteps() {
+    const N = nodes.length;
+    if (!N) return;
+    let seed = fnv(DATA.hash || "mycylic") || 1;
+    const rnd = () => { seed ^= seed << 13; seed >>>= 0; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0; return seed / 4294967296; };
+    const R0 = 40 + Math.sqrt(N) * 16;
+    for (const n of nodes) {
+      const h = fnv(n.id), a = ((h & 0xffff) / 65536) * Math.PI * 2, d = R0 * Math.sqrt(((h >>> 16) & 0xffff) / 65536);
+      n.x = Math.cos(a) * d; n.y = Math.sin(a) * d; n.vx = n.vy = 0;
+    }
+    if (tokenNode) { tokenNode.x = 0; tokenNode.y = 0; }
+    const links = edges.filter((e) => e.s !== e.t);
+    const deg = new Map();
+    for (const e of links) { deg.set(e.s, (deg.get(e.s) || 0) + 1); deg.set(e.t, (deg.get(e.t) || 0) + 1); }
+    for (const e of links) {
+      const a = deg.get(e.s), b = deg.get(e.t);
+      e.bias = a / (a + b); e.k = 1 / Math.min(a, b); e.len = 26 + e.s.r + e.t.r;
+    }
+    // Holders lean toward the token, the largest closest. A layout force only: never drawn.
+    const spokes = tokenNode ? nodes.filter((n) => n !== tokenNode && n.share != null).map((n) => ({ n, len: 50 + 220 * (1 - Math.sqrt(n.share / maxShare)) })) : [];
+    for (const n of nodes) n.q = -30 - n.r * 4;
+    const iters = N > 2500 ? 160 : N > 900 ? 220 : 300;
+    const decay = 1 - Math.pow(0.001, 1 / iters);
+    let alpha = 1;
+    for (let it = 0; it < iters; it++) {
+      if (it % 10 === 9) yield it / iters;
+      alpha -= alpha * decay;
+      for (const e of links) {
+        let dx = e.t.x + e.t.vx - e.s.x - e.s.vx, dy = e.t.y + e.t.vy - e.s.y - e.s.vy;
+        let l = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        l = ((l - e.len) / l) * alpha * e.k;
+        dx *= l; dy *= l;
+        e.t.vx -= dx * e.bias; e.t.vy -= dy * e.bias;
+        e.s.vx += dx * (1 - e.bias); e.s.vy += dy * (1 - e.bias);
+      }
+      for (const sp of spokes) {
+        const dx = sp.n.x - tokenNode.x, dy = sp.n.y - tokenNode.y, l = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+        const f = ((l - sp.len) / l) * alpha * 0.06;
+        sp.n.vx -= dx * f; sp.n.vy -= dy * f;
+      }
+      manyBody(alpha, rnd);
+      for (const n of nodes) { n.vx -= n.x * 0.02 * alpha; n.vy -= n.y * 0.02 * alpha; }
+      collide(rnd);
+      for (const n of nodes) {
+        if (n === tokenNode) { n.vx = n.vy = 0; continue; }
+        n.vx *= 0.6; n.vy *= 0.6;
+        n.x += n.vx; n.y += n.vy;
+      }
+    }
+  }
+  function manyBody(alpha, rnd) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { if (n.x < x0) x0 = n.x; if (n.y < y0) y0 = n.y; if (n.x > x1) x1 = n.x; if (n.y > y1) y1 = n.y; }
+    const root = { x: x0, y: y0, s: Math.max(x1 - x0, y1 - y0) + 1, kids: null, leaf: null, w: 0, cx: 0, cy: 0 };
+    for (const n of nodes) insert(root, n, 0);
+    weigh(root);
+    for (const n of nodes) push(root, n, alpha, rnd);
+  }
+  function insert(q, n, depth) {
+    if (!q.kids && !q.leaf) { q.leaf = n; n.next = null; return; }
+    if (!q.kids) {
+      if (depth > 40) { n.next = q.leaf; q.leaf = n; return; } // the same point: keep a chain
+      const old = q.leaf;
+      q.leaf = null;
+      q.kids = [null, null, null, null];
+      for (let m = old; m;) { const nx = m.next; into(q, m, depth); m = nx; }
+    }
+    into(q, n, depth);
+  }
+  function into(q, n, depth) {
+    const h = q.s / 2, i = (n.x >= q.x + h ? 1 : 0) + (n.y >= q.y + h ? 2 : 0);
+    if (!q.kids[i]) q.kids[i] = { x: q.x + (i & 1 ? h : 0), y: q.y + (i & 2 ? h : 0), s: h, kids: null, leaf: null, w: 0, cx: 0, cy: 0 };
+    insert(q.kids[i], n, depth + 1);
+  }
+  function weigh(q) {
+    let w = 0, cx = 0, cy = 0;
+    if (q.leaf) for (let m = q.leaf; m; m = m.next) { w += m.q; cx += m.q * m.x; cy += m.q * m.y; }
+    else for (const k of q.kids) if (k) { weigh(k); w += k.w; cx += k.w * k.cx; cy += k.w * k.cy; }
+    q.w = w; q.cx = w ? cx / w : 0; q.cy = w ? cy / w : 0;
+  }
+  function push(q, n, alpha, rnd) {
+    if (!q.w) return;
+    let dx = q.cx - n.x, dy = q.cy - n.y, l = dx * dx + dy * dy;
+    if (!q.leaf && (q.s * q.s) / 0.81 < l) { // far enough to count as one body
+      if (l < 1) l = 1;
+      const f = (q.w * alpha) / l;
+      n.vx += dx * f; n.vy += dy * f;
+      return;
+    }
+    if (q.leaf) {
+      for (let m = q.leaf; m; m = m.next) {
+        if (m === n) continue;
+        let ddx = m.x - n.x, ddy = m.y - n.y;
+        if (!ddx && !ddy) { ddx = (rnd() - 0.5) * 1e-3; ddy = (rnd() - 0.5) * 1e-3; }
+        let ll = ddx * ddx + ddy * ddy;
+        if (ll < 1) ll = Math.sqrt(ll) || 1;
+        const f = (m.q * alpha) / ll;
+        n.vx += ddx * f; n.vy += ddy * f;
+      }
+      return;
+    }
+    for (const k of q.kids) if (k) push(k, n, alpha, rnd);
+  }
+  function collide(rnd) { // keep dots from sitting on each other
+    const cell = 48, grid = new Map();
+    for (const n of nodes) { const key = Math.floor(n.x / cell) + "," + Math.floor(n.y / cell); let b = grid.get(key); if (!b) grid.set(key, (b = [])); b.push(n); }
+    for (const n of nodes) {
+      const cx = Math.floor(n.x / cell), cy = Math.floor(n.y / cell);
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+        const b = grid.get(cx + dx + "," + (cy + dy));
+        if (!b) continue;
+        for (const o of b) {
+          if (o.i <= n.i) continue;
+          let x = n.x + n.vx - o.x - o.vx, y = n.y + n.vy - o.y - o.vy;
+          const r = n.r + o.r + 3;
+          let l = x * x + y * y;
+          if (l >= r * r) continue;
+          if (!l) { x = rnd() - 0.5; y = rnd() - 0.5; l = x * x + y * y; }
+          l = Math.sqrt(l);
+          const f = ((r - l) / l) * 0.5;
+          x *= f; y *= f;
+          const wn = o.r * o.r / (n.r * n.r + o.r * o.r);
+          n.vx += x * wn; n.vy += y * wn; o.vx -= x * (1 - wn); o.vy -= y * (1 - wn);
+        }
+      }
+    }
+  }
+
+  // ---------- motion: the camera, after markets-tree ----------
+  // The smooth zoom-and-pan path of van Wijk and Nuij (InfoVis 2003), rho = sqrt(2), in the form of
+  // d3-interpolate's interpolateZoom (ISC). A view is [cx, cy, w]: the middle point and the width shown.
+  function zoomPath(a, b) {
+    const rho = Math.SQRT2, rho2 = 2, rho4 = 4;
+    const [ux0, uy0, w0] = a, [ux1, uy1, w1] = b;
+    const dx = ux1 - ux0, dy = uy1 - uy0, d2 = dx * dx + dy * dy;
+    if (d2 < 1e-9) {
+      const S = Math.log(w1 / w0) / rho;
+      const f = (t) => [ux0 + t * dx, uy0 + t * dy, w0 * Math.exp(rho * t * S)];
+      f.S = Math.abs(S);
+      return f;
+    }
+    const d1 = Math.sqrt(d2);
+    const b0 = (w1 * w1 - w0 * w0 + rho4 * d2) / (2 * w0 * rho2 * d1);
+    const b1 = (w1 * w1 - w0 * w0 - rho4 * d2) / (2 * w1 * rho2 * d1);
+    const r0 = Math.log(Math.sqrt(b0 * b0 + 1) - b0), r1 = Math.log(Math.sqrt(b1 * b1 + 1) - b1);
+    const S = (r1 - r0) / rho;
+    const f = (t) => {
+      const s = t * S, c0 = Math.cosh(r0);
+      const u = (w0 / (rho2 * d1)) * (c0 * Math.tanh(rho * s + r0) - Math.sinh(r0));
+      return [ux0 + u * dx, uy0 + u * dy, (w0 * c0) / Math.cosh(rho * s + r0)];
+    };
+    f.S = Math.abs(S);
+    return f;
+  }
+  const canvas = $("#map");
+  const ctx = canvas.getContext("2d");
+  let tf = { x: 0, y: 0, k: 1 };
+  const K_MIN = 0.02, K_MAX = 12;
+  function camera() {
+    let raf = 0;
+    const cam = {
+      touched: 0,
+      get: () => tf,
+      put: (t) => { tf = t; redraw(); saveSoon(); },
+      size: () => [canvas.clientWidth || 1, canvas.clientHeight || 1],
+      view(t) { const [W, H] = cam.size(); t = t || tf; return [(W / 2 - t.x) / t.k, (H / 2 - t.y) / t.k, W / t.k]; },
+      tfOf(v) { const [W, H] = cam.size(); const k = W / v[2]; return { k, x: W / 2 - v[0] * k, y: H / 2 - v[1] * k }; },
+      stop() { if (raf) cancelAnimationFrame(raf); raf = 0; },
+      run(ms, frame, done) {
+        cam.stop();
+        const t0 = now();
+        const step = () => {
+          const u = Math.min(1, (now() - t0) / ms);
+          frame(u);
+          if (u < 1) raf = requestAnimationFrame(step); else { raf = 0; if (done) done(); }
+        };
+        raf = requestAnimationFrame(step);
+      },
+      go(target, o) {
+        o = o || {};
+        target = { ...target, k: clamp(target.k, K_MIN, K_MAX) };
+        if (calm.matches || o.instant) { cam.stop(); cam.put(target); return; }
+        const path = zoomPath(cam.view(), cam.view(target));
+        const ms = clamp(path.S * 1000 * 0.6, 260, 700);
+        cam.run(ms, (u) => cam.put(u >= 1 ? target : cam.tfOf(path(easeInOut(u)))));
+      },
+      zoomAt(cx, cy, k, animate) {
+        const from = tf;
+        k = clamp(k, K_MIN, K_MAX);
+        const at = (kk) => ({ k: kk, x: cx - ((cx - from.x) / from.k) * kk, y: cy - ((cy - from.y) / from.k) * kk });
+        if (!animate || calm.matches) { cam.stop(); cam.put(at(k)); return; }
+        cam.run(220, (u) => cam.put(at(from.k * Math.pow(k / from.k, easeInOut(u)))));
+      },
+      panBy(dx, dy) { cam.stop(); cam.put({ k: tf.k, x: tf.x + dx, y: tf.y + dy }); },
+      glide(vx, vy) {
+        if (calm.matches || Math.hypot(vx, vy) < 0.3) return;
+        let last = now();
+        cam.stop();
+        const step = () => {
+          const t = now(), dt = Math.min(40, t - last);
+          last = t;
+          cam.put({ k: tf.k, x: tf.x + vx * dt, y: tf.y + vy * dt });
+          const f = Math.pow(0.9, dt / 16.7);
+          vx *= f; vy *= f;
+          raf = Math.hypot(vx, vy) > 0.02 ? requestAnimationFrame(step) : 0;
+        };
+        raf = requestAnimationFrame(step);
+      },
+    };
+    return cam;
+  }
+  const cam = camera();
+
+  // Pointer, wheel, pinch and gesture handling, as in markets-tree's navigate().
+  function navigate(el, o) {
+    const pointers = new Map();
+    let press = null, pinch = null, gesture = null, lastTap = null;
+    const rel = (e) => { const r = el.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+    const touchedNow = () => { cam.touched = now(); };
+    el.addEventListener("pointerdown", (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      cam.stop();
+      el.focus({ preventScroll: true });
+      const p = rel(e);
+      pointers.set(e.pointerId, p);
+      try { el.setPointerCapture(e.pointerId); } catch (err) { /* the pointer has gone */ }
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, k: tf.k, mid: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+        if (press && press.dragging) o.drag.end(press.n, press.moved);
+        press = null;
+        return;
+      }
+      const n = o.pick(p);
+      press = { n, p, tf: { ...tf }, moved: false, samples: [[now(), p.x, p.y]], dragging: !!(n && o.drag && o.drag.start(n, p)) };
+    });
+    el.addEventListener("pointermove", (e) => {
+      const p = rel(e);
+      if (pointers.has(e.pointerId)) pointers.set(e.pointerId, p);
+      if (pinch && pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        cam.panBy(mid.x - pinch.mid.x, mid.y - pinch.mid.y);
+        pinch.mid = mid;
+        cam.zoomAt(mid.x, mid.y, pinch.k * (Math.hypot(a.x - b.x, a.y - b.y) / pinch.d));
+        touchedNow();
+        return;
+      }
+      if (press) {
+        const dx = p.x - press.p.x, dy = p.y - press.p.y;
+        if (!press.moved && Math.abs(dx) + Math.abs(dy) < (e.pointerType === "mouse" ? 4 : 9)) return;
+        if (!press.moved) { press.moved = true; el.classList.add("dragging"); o.leave(); }
+        press.samples.push([now(), p.x, p.y]);
+        while (press.samples.length > 2 && now() - press.samples[0][0] > 90) press.samples.shift();
+        if (press.dragging) o.drag.move(press.n, dx, dy);
+        else { cam.stop(); cam.put({ k: press.tf.k, x: press.tf.x + dx, y: press.tf.y + dy }); touchedNow(); }
+        return;
+      }
+      o.hover(o.pick(p), p);
+    });
+    const up = (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.delete(e.pointerId);
+      if (pinch) { if (pointers.size < 2) pinch = null; return; }
+      if (!press) return;
+      const pr = press;
+      press = null;
+      el.classList.remove("dragging");
+      if (e.type === "pointercancel") { if (pr.dragging) o.drag.end(pr.n, pr.moved); return; }
+      const p = rel(e);
+      if (pr.dragging) o.drag.end(pr.n, pr.moved);
+      if (pr.moved) {
+        if (!pr.dragging) {
+          const s = pr.samples, a = s[0], b = s[s.length - 1], dt = b[0] - a[0];
+          if (dt > 0 && now() - b[0] < 60) cam.glide((b[1] - a[1]) / dt, (b[2] - a[2]) / dt);
+        }
+        return;
+      }
+      const t = now(), twice = lastTap && lastTap.n === pr.n && t - lastTap.t < 360 && Math.hypot(p.x - lastTap.p.x, p.y - lastTap.p.y) < 12;
+      lastTap = twice ? null : { n: pr.n, t, p };
+      if (twice) o.doubleTap(pr.n, p); else o.tap(pr.n, e, p);
+    };
+    el.addEventListener("pointerup", up);
+    el.addEventListener("pointercancel", up);
+    el.addEventListener("pointerleave", () => { if (!press) o.leave(); });
+    el.addEventListener("wheel", (e) => {
+      e.preventDefault();
+      if (gesture) return;
+      const p = rel(e);
+      let dx = e.deltaX, dy = e.deltaY;
+      if (e.deltaMode === 1) { dx *= 16; dy *= 16; } else if (e.deltaMode === 2) { dx *= el.clientWidth; dy *= el.clientHeight; }
+      if (e.ctrlKey || e.metaKey) {
+        const f = e.ctrlKey ? Math.exp(-dy / 100) : Math.pow(2, -dy * 0.004);
+        cam.zoomAt(p.x, p.y, tf.k * clamp(f, 0.5, 2));
+      } else {
+        if (e.shiftKey && !dx) { dx = dy; dy = 0; }
+        cam.panBy(-dx, -dy);
+      }
+      o.leave();
+      touchedNow();
+    }, { passive: false });
+    el.addEventListener("gesturestart", (e) => { e.preventDefault(); cam.stop(); gesture = { k: tf.k }; });
+    el.addEventListener("gesturechange", (e) => {
+      e.preventDefault();
+      if (!gesture) return;
+      const p = rel(e);
+      cam.zoomAt(p.x, p.y, gesture.k * e.scale);
+      touchedNow();
+    });
+    el.addEventListener("gestureend", (e) => { e.preventDefault(); gesture = null; });
+  }
+
+  // The node under a screen point, by distance, so a small dot is as easy to hit at any zoom.
+  function pickAt(px, py, reach) {
+    const gx = (px - tf.x) / tf.k, gy = (py - tf.y) / tf.k;
+    let best = null, bestD = Infinity;
+    for (const n of nodes) {
+      const d = Math.max(0, (Math.hypot(gx - n.x, gy - n.y) - n.r) * tf.k);
+      if (d < bestD || (d === bestD && best && n.r > best.r)) { bestD = d; best = n; }
+    }
+    return bestD <= (reach || 14) ? best : null;
+  }
+  // The connected node lying most nearly in a direction, for walking with the arrow keys.
+  function stepToward(from, cands, dx, dy) {
+    let best = null, bestS = Infinity;
+    for (const c of cands) {
+      if (c === from) continue;
+      const vx = c.x - from.x, vy = c.y - from.y, d = Math.hypot(vx, vy) || 1e-6, cos = (vx * dx + vy * dy) / d;
+      if (cos < 0.3) continue;
+      const s = d * (2.2 - cos * 1.2);
+      if (s < bestS) { bestS = s; best = c; }
+    }
+    return best;
+  }
+  const ARROWS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+  // ---------- drawing ----------
+  let C = {};
+  function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const v = (name) => cs.getPropertyValue(name).trim();
+    C = { edge: v("--edge"), halo: v("--halo"), ink: v("--ink"), muted: v("--muted"), node: v("--node"), contract: v("--contract"), exchange: v("--exchange"),
+      token: v("--token"), null: v("--null"), scam: v("--scam"), pick: v("--pick"), near: v("--near"), hover: v("--hover"), bg: v("--bg"),
+      kinds: [v("--node"), v("--k1"), v("--k2"), v("--k3")] };
+  }
+  const state = { pick: null, hover: null, listHover: null };
+  let drawQueued = 0;
+  function redraw() { if (!drawQueued) drawQueued = requestAnimationFrame(draw); }
+  function fillOf(n) {
+    if (GEN) return C.kinds[n.colour || 0];
+    if (n.kind === "token" || n === nowNode) return C.token;
+    if (isNull(n)) return C.null;
+    if (isExchange(n)) return C.exchange;
+    if (n.kind === "contract") return C.contract;
+    return C.node;
+  }
+  function lit() {
+    const m = new Map();
+    const p = state.pick, h = state.listHover || state.hover;
+    if (p) { m.set(p, "pick"); for (const q of neighbours(p)) m.set(q, "near"); }
+    if (h && !m.has(h)) m.set(h, "hover");
+    if (h && h !== p && !p) for (const q of neighbours(h)) if (!m.has(q)) m.set(q, "hoverNear");
+    return m;
+  }
+  function draw() {
+    drawQueued = 0;
+    const W = canvas.clientWidth, H = canvas.clientHeight, dpr = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(H * dpr)) { canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = C.bg;
+    ctx.fillRect(0, 0, W, H);
+    if (!laidOut) return;
+    const k = tf.k, X = (x) => x * k + tf.x, Y = (y) => y * k + tf.y;
+    const L = lit(), focus = !!(state.pick || state.listHover || state.hover);
+    const pad = 40;
+    const onScreen = (x, y) => x > -pad && y > -pad && x < W + pad && y < H + pad;
+    // edges: quiet ones first, the lit ones on top
+    const hot = [];
+    ctx.lineCap = "round";
+    for (const e of edges) {
+      if (e.s === e.t) continue;
+      const tie = tieOf(e);
+      if (tie) { hot.push([e, tie]); continue; }
+      const x1 = X(e.s.x), y1 = Y(e.s.y), x2 = X(e.t.x), y2 = Y(e.t.y);
+      if (!onScreen(x1, y1) && !onScreen(x2, y2) && !crosses(x1, y1, x2, y2, W, H)) continue;
+      const a = (focus ? 0.07 : 0.16) + 0.22 * (lgMax > lgMin ? (e.lg - lgMin) / (lgMax - lgMin) : 0.5) * (focus ? 0.3 : 1);
+      edgePath(e, x1, y1, x2, y2, `rgba(${C.edge}, ${a.toFixed(3)})`, edgeWidth(e), false);
+    }
+    for (const [e, tie] of hot) {
+      const color = tie === "pick" ? C.pick : C.hover;
+      edgePath(e, X(e.s.x), Y(e.s.y), X(e.t.x), Y(e.t.y), color, edgeWidth(e) + 0.6, true);
+    }
+    // nodes
+    const order = nodes.slice().sort((a, b) => (L.has(a) ? 1 : 0) - (L.has(b) ? 1 : 0) || a.r - b.r);
+    for (const n of order) {
+      const x = X(n.x), y = Y(n.y), r = Math.max(1.6, n.r * k);
+      if (!onScreen(x, y)) continue;
+      const how = L.get(n);
+      ctx.globalAlpha = focus && !how ? 0.35 : isScam(n) ? 0.55 : 1;
+      ctx.fillStyle = fillOf(n);
+      ctx.beginPath();
+      shapePath(x, y, r, shapeOf(n));
+      if (isNull(n)) { ctx.lineWidth = 1.5; ctx.setLineDash([2, 2]); ctx.strokeStyle = C.null; ctx.stroke(); ctx.setLineDash([]); }
+      else ctx.fill();
+      if (n.kind === "token" && r > 5) { ctx.lineWidth = 2; ctx.strokeStyle = C.bg; ctx.beginPath(); ctx.arc(x, y, r - 3, 0, Math.PI * 2); ctx.stroke(); }
+      if (isScam(n)) { ctx.lineWidth = 1.2; ctx.strokeStyle = C.scam; ctx.beginPath(); ctx.arc(x, y, r + 1.5, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+      if (how) {
+        ctx.lineWidth = how === "pick" ? 2.5 : 1.6;
+        ctx.strokeStyle = how === "pick" ? C.pick : how === "near" ? C.near : C.hover;
+        ctx.beginPath();
+        ctx.arc(x, y, r + (how === "pick" ? 4 : 2.5), 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+    drawLabels(L, X, Y, W, H, k);
+  }
+  function tieOf(e) {
+    const p = state.pick, h = state.listHover || state.hover;
+    if (p && (e.s === p || e.t === p)) return "pick";
+    if (h && (e.s === h || e.t === h)) return "hover";
+    return null;
+  }
+  function crosses(x1, y1, x2, y2, W, H) { // a long edge passing over the view with both ends off it
+    return Math.max(x1, x2) > 0 && Math.min(x1, x2) < W && Math.max(y1, y2) > 0 && Math.min(y1, y2) < H;
+  }
+  function roundRect(x, y, w, h, r) {
+    ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+    ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+  }
+  // Contracts are squares; in a file's graph, the neutral kinds take a dot, square, diamond or triangle.
+  const shapeOf = (n) => (GEN ? n.shape : n.kind === "contract" ? "square" : "circle");
+  function shapePath(x, y, r, shape) {
+    if (shape === "square") roundRect(x - r * 0.9, y - r * 0.9, r * 1.8, r * 1.8, Math.min(3, r * 0.4));
+    else if (shape === "diamond") { const d = r * 1.2; ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath(); }
+    else if (shape === "triangle") { const d = r * 1.25; ctx.moveTo(x, y - d); ctx.lineTo(x + d * 0.95, y + d * 0.6); ctx.lineTo(x - d * 0.95, y + d * 0.6); ctx.closePath(); }
+    else ctx.arc(x, y, r, 0, Math.PI * 2);
+  }
+  // A transfer bends to its right, so A→B and B→A part; an arrow at its middle says which way it went.
+  // Ties side by side between the same two nodes bend further, one lane each.
+  const bendOf = (e) => 0.14 * (1 + 0.9 * (e.lane || 0));
+  function edgePath(e, x1, y1, x2, y2, color, width, arrow) {
+    const dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+    if (len < 0.5) return;
+    const bend = bendOf(e);
+    const cx = (x1 + x2) / 2 - dy * bend, cy = (y1 + y2) / 2 + dx * bend;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(cx, cy, x2, y2);
+    ctx.stroke();
+    if (DIRECTED && (arrow || tf.k > 1.4) && len > 36) {
+      const t = 0.55, mt = 1 - t;
+      const px = mt * mt * x1 + 2 * mt * t * cx + t * t * x2, py = mt * mt * y1 + 2 * mt * t * cy + t * t * y2;
+      const tx = 2 * mt * (cx - x1) + 2 * t * (x2 - cx), ty = 2 * mt * (cy - y1) + 2 * t * (y2 - cy);
+      const tl = Math.hypot(tx, ty) || 1, ux = tx / tl, uy = ty / tl, s = 3.5 + width;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(px + ux * s, py + uy * s);
+      ctx.lineTo(px - ux * s - uy * s * 0.7, py - uy * s + ux * s * 0.7);
+      ctx.lineTo(px - ux * s + uy * s * 0.7, py - uy * s - ux * s * 0.7);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+  // Labels stay one size at every zoom; on the overview, the most important win the room they need.
+  const byPriority = nodes.slice().sort((a, b) => labelPriority(b) - labelPriority(a));
+  function drawLabels(L, X, Y, W, H, k) {
+    ctx.font = "11.5px " + getComputedStyle(document.body).fontFamily;
+    ctx.textBaseline = "middle";
+    const placed = [];
+    const free = (x, y, w, h) => { for (const b of placed) if (x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1]) return false; return true; };
+    const show = (n, force) => {
+      const x = X(n.x), y = Y(n.y), r = Math.max(1.6, n.r * k);
+      if (x < -200 || y < -20 || x > W + 20 || y > H + 20) return false;
+      if (!n.tw) n.tw = ctx.measureText(n.label).width;
+      const w = n.tw + 2, h = 16;
+      // To the dot's right, else its left, below or above: the first spot that is free.
+      const spots = [[x + r + 5, y], [x - r - 5 - w, y], [x - w / 2, y + r + 9], [x - w / 2, y - r - 9]];
+      let at = spots.find(([lx, ly]) => free(lx, ly - h / 2, w, h));
+      if (!at) { if (!force) return false; at = spots[0]; }
+      const [lx, ly] = at;
+      placed.push([lx, ly - h / 2, lx + w, ly + h / 2]);
+      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = C.halo;
+      ctx.strokeText(n.label, lx, ly);
+      ctx.fillStyle = L.get(n) === "pick" ? C.pick : C.ink;
+      ctx.fillText(n.label, lx, ly);
+      return true;
+    };
+    const first = [];
+    if (state.pick) first.push(state.pick);
+    const h = state.listHover || state.hover;
+    if (h) first.push(h);
+    for (const n of first) show(n, true);
+    if (state.pick) { const near = neighbours(state.pick).sort((a, b) => labelPriority(b) - labelPriority(a)).slice(0, 40); for (const n of near) show(n, false); }
+    relationsShown = 0;
+    if (GEN && state.pick) relationLabels(state.pick, X, Y, placed, free);
+    let count = 0;
+    for (const n of byPriority) {
+      if (count > 220) break;
+      if (L.has(n) || (!named(n) && n.share == null)) continue;
+      if (show(n, false)) count++;
+    }
+    labelsShown = placed.length - relationsShown;
+  }
+  let labelsShown = 0;
+  // What each of the pick's ties is (`below`, `made-by`), at the middle of its curve, where there's room.
+  function relationLabels(p, X, Y, placed, free) {
+    const font = ctx.font;
+    ctx.font = "10.5px " + getComputedStyle(document.body).fontFamily;
+    ctx.textAlign = "center";
+    let shown = 0;
+    for (const e of p.outs.concat(p.ins)) {
+      if (!e.relation || e.s === e.t || shown >= 40) continue;
+      const x1 = X(e.s.x), y1 = Y(e.s.y), x2 = X(e.t.x), y2 = Y(e.t.y), dx = x2 - x1, dy = y2 - y1;
+      if (Math.hypot(dx, dy) < 70) continue;
+      const b = bendOf(e), mx = (x1 + x2) / 2 - (dy * b) / 2, my = (y1 + y2) / 2 + (dx * b) / 2;
+      const w = ctx.measureText(e.relation).width + 4;
+      if (!free(mx - w / 2, my - 7, w, 14)) continue;
+      placed.push([mx - w / 2, my - 7, mx + w / 2, my + 7]);
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = C.halo;
+      ctx.strokeText(e.relation, mx, my);
+      ctx.fillStyle = C.muted;
+      ctx.fillText(e.relation, mx, my);
+      shown++;
+    }
+    ctx.textAlign = "start";
+    ctx.font = font;
+    relationsShown = shown;
+  }
+  let relationsShown = 0;
+
+  // ---------- picking, hovering, details ----------
+  const details = $("#details"), tip = $("#tip");
+  function select(n, o) {
+    o = o || {};
+    if (n === state.pick && !o.restoring) return;
+    state.pick = n;
+    renderDetails();
+    canvas.setAttribute("aria-label", n ? `Picked ${n.label}. Arrow keys step to connected ${WHAT.many}.` : `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
+    redraw();
+    if (!o.restoring) remember();
+    if (n && o.frame) frame(n);
+  }
+  function frame(n) {
+    const pts = [n, ...neighbours(n)];
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const p of pts) { x0 = Math.min(x0, p.x - p.r); y0 = Math.min(y0, p.y - p.r); x1 = Math.max(x1, p.x + p.r); y1 = Math.max(y1, p.y + p.r); }
+    const [W, H] = cam.size();
+    const k = clamp(Math.min((W * 0.7) / Math.max(40, x1 - x0), (H * 0.7) / Math.max(40, y1 - y0)), 0.4, 4);
+    cam.go({ k, x: W / 2 - n.x * k, y: H / 2 - n.y * k });
+  }
+  function fit(o) {
+    if (!nodes.length) return;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const n of nodes) { x0 = Math.min(x0, n.x - n.r); y0 = Math.min(y0, n.y - n.r); x1 = Math.max(x1, n.x + n.r); y1 = Math.max(y1, n.y + n.r); }
+    const [W, H] = cam.size();
+    const k = clamp(Math.min((W - 80) / Math.max(1, x1 - x0), (H - 110) / Math.max(1, y1 - y0)), K_MIN, 2);
+    const t = { k, x: W / 2 - ((x0 + x1) / 2) * k, y: H / 2 - ((y0 + y1) / 2) * k + 10 };
+    if (o && o.instant) { cam.stop(); tf = t; redraw(); } else cam.go(t);
+  }
+  function hoverNode(n, p) {
+    if (n !== state.hover) { state.hover = n; redraw(); }
+    if (n && p) {
+      tip.innerHTML = esc(n.label) + (GEN ? `<small>${esc(kindLabel(n.kindName))}</small>` : n.kind === "state" ? `<small>kept ${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</small>` : n.share != null ? `<small>${pct(n.share)}</small>` : n.kind === "contract" ? "<small>contract</small>" : "");
+      tip.style.left = p.x + "px";
+      tip.style.top = p.y + "px";
+      tip.hidden = false;
+    } else tip.hidden = true;
+  }
+  // A kind's mark: its colour and shape, as on the map and in the key.
+  const swatch = (k) => `<i class="sw kc${k.colour || 0} ks-${k.other ? "circle" : k.shape}" aria-hidden="true"></i>`;
+  function kindChips(n) {
+    if (GEN) return `<div class="chips"><span class="chip">${swatch(n)}${esc(kindLabel(n.kindName))}</span></div>`;
+    if (n.kind === "state") return `<div class="chips"><span class="chip">Zen</span>${n === nowNode ? `<span class="chip k-token">Now</span>` : ""}</div>`;
+    const c = [];
+    c.push(n.kind === "token" ? `<span class="chip k-token">Token</span>` : n.kind === "contract" ? `<span class="chip k-contract">Contract</span>` : `<span class="chip">Address</span>`);
+    if (isExchange(n)) c.push(`<span class="chip k-exchange">Exchange</span>`);
+    if (isScam(n)) c.push(`<span class="chip k-scam">Flagged as scam</span>`);
+    if (isNull(n)) c.push(`<span class="chip">Mint and burn</span>`);
+    for (const t of n.tags) if (t !== "exchange" && t !== "scam") c.push(`<span class="chip">${esc(t)}</span>`);
+    return `<div class="chips">${c.join("")}</div>`;
+  }
+  const explorer = (id) => { const base = (DATA.explorers || {})[chainOf(id)]; return base ? `${base}/address/${addrOf(id)}` : null; };
+  function row(n, dir, amt, title, text) {
+    return `<li><button type="button" data-id="${esc(n.id)}" title="${esc(title || n.label)}"><span class="dir">${dir}</span><span class="who">${esc(text || n.label)}</span><span class="amt">${esc(amt)}</span></button></li>`;
+  }
+  function settingsHtml(z) {
+    let h = `<dl class="facts">`;
+    for (const k of Object.keys(z || {}).sort()) h += `<dt>${esc(k.replace(/_/g, " "))}</dt><dd class="mono">${esc(typeof z[k] === "string" ? z[k] : JSON.stringify(z[k]))}</dd>`;
+    return h + `</dl>`;
+  }
+  // A zen: its settings, its versions, and the changes that led to it and away from it.
+  function stateHtml(n) {
+    const vs = n.versions || [];
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr" title="${esc(n.id)}">${esc(shortName(n.id))}</div>`;
+    h += `<dl class="facts"><dt>Kept</dt><dd>${esc(span(keptSecs(n)))}${n === nowNode ? " so far" : ""}</dd>`;
+    if (vs.length) h += `<dt>First had</dt><dd>${esc(when(vs[0].created))}</dd>`;
+    h += `<dt>Versions</dt><dd>${int(vs.length)}</dd></dl>`;
+    h += `<h3>Settings</h3>${settingsHtml(n.settings)}`;
+    h += `<h3>Its versions</h3><ul class="rows">`;
+    for (const v of vs.slice().reverse()) h += `<li class="ver"><span class="when">${esc(when(v.created))}</span><span>${esc(v.why)}</span><span class="mono name" title="${esc(v.name)}">${esc(shortName(v.name))}</span></li>`;
+    h += `</ul>`;
+    const steps = [];
+    for (const e of n.outs) if (e.t !== n) for (const st of e.steps || []) steps.push({ m: e.t, dir: "→", st });
+    for (const e of n.ins) if (e.s !== n) for (const st of e.steps || []) steps.push({ m: e.s, dir: "←", st });
+    steps.sort((a, b) => (a.st.created < b.st.created ? 1 : a.st.created > b.st.created ? -1 : 0));
+    if (steps.length) {
+      h += `<h3>Changes to and from it</h3><ul class="rows">`;
+      for (const x of steps.slice(0, 80)) h += row(x.m, x.dir, when(x.st.created).slice(0, 10), `${x.dir === "→" ? "On to" : "Here from"} “${x.m.label}”: ${x.st.why}`, x.st.why);
+      h += `</ul>`;
+    }
+    return h;
+  }
+  // ---------- a file's graph: a node's metadata and ties, and the graph's overview ----------
+  const isUrl = (s) => /^https?:\/\/[^\s"<>]+$/i.test(s);
+  function valueHtml(v) {
+    if (v === null || v === undefined) return `<span class="muted">none</span>`;
+    if (typeof v === "boolean") return v ? "yes" : "no";
+    if (typeof v === "number") return esc(String(v));
+    if (typeof v === "string") return isUrl(v) ? `<a href="${esc(v)}" target="_blank" rel="noopener noreferrer">${esc(v.replace(/^https?:\/\//i, ""))} ↗</a>` : esc(v);
+    if (Array.isArray(v) && v.every((x) => x === null || typeof x !== "object")) {
+      const items = v.map(valueHtml).join("<br>");
+      if (v.length <= 4) return items;
+      const what = v.every((x) => typeof x === "string" && isUrl(x)) ? "links" : "items";
+      return `<details><summary>${int(v.length)} ${what}</summary>${items}</details>`;
+    }
+    return `<span class="mono">${esc(JSON.stringify(v))}</span>`;
+  }
+  // Metadata as the file gives it, key by key (in canonical order); long text gets a line of its own.
+  function metaHtml(m, skip) {
+    const keys = Object.keys(m || {}).filter((k) => !(skip || []).includes(k));
+    if (!keys.length) return "";
+    let h = `<dl class="facts">`;
+    for (const k of keys) {
+      const v = m[k], wide = (typeof v === "string" && v.length > 36 && !isUrl(v)) || (Array.isArray(v) && v.length > 1) || (v && typeof v === "object" && !Array.isArray(v));
+      h += `<dt${wide ? ` class="wide"` : ""}>${esc(k.replace(/_/g, " "))}</dt><dd${wide ? ` class="wide"` : ""}>${valueHtml(v)}</dd>`;
+    }
+    return h + `</dl>`;
+  }
+  // A tie's metadata in a few words, such as "gap 4" or "hard 5/5 · coding 8/8".
+  function summary(m) {
+    const parts = Object.keys(m || {}).map((k) => `${k.replace(/_/g, " ")} ${typeof m[k] === "object" && m[k] !== null ? JSON.stringify(m[k]) : m[k]}`);
+    const s = parts.join(" · ");
+    return s.length > 30 ? s.slice(0, 29).trimEnd() + "…" : s;
+  }
+  // A number to sort a group of ties by: the first numeric metadata they all have, such as a gap.
+  function sortKey(rows) {
+    const first = rows[0] && rows[0].e.metadata ? Object.keys(rows[0].e.metadata).find((k) => typeof rows[0].e.metadata[k] === "number") : null;
+    return first && rows.every((r) => r.e.metadata && typeof r.e.metadata[first] === "number") ? first : null;
+  }
+  function itemHtml(n) {
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr">${esc(n.id)}</div>`;
+    h += metaHtml(n.metadata, ["kind"]);
+    // Its ties, by relation and direction: each row walks to the node at the other end.
+    const groups = new Map();
+    const add = (e, other, dir) => {
+      const key = dir + " " + (e.relation || "");
+      let g = groups.get(key);
+      if (!g) groups.set(key, (g = { dir, rel: e.relation || "", rows: [] }));
+      g.rows.push({ e, other });
+    };
+    for (const e of n.outs) add(e, e.t, "→");
+    for (const e of n.ins) if (e.s !== n) add(e, e.s, "←");
+    const list = [...groups.values()].sort((a, b) => b.rows.length - a.rows.length || a.rel.localeCompare(b.rel) || (a.dir === "→" ? -1 : 1));
+    if (list.length) h += `<h3>${int(degree(n))} tie${degree(n) === 1 ? "" : "s"}</h3>`;
+    for (const g of list) {
+      const k = sortKey(g.rows);
+      g.rows.sort((a, b) => (k ? a.e.metadata[k] - b.e.metadata[k] : 0) || a.other.label.localeCompare(b.other.label));
+      const rel = g.rel ? `<b>${esc(g.rel)}</b>` : "tied to";
+      const what = g.dir === "→" ? `${esc(n.label)} ${rel} …` : `… ${rel} ${esc(n.label)}`;
+      h += `<ul class="rows"><li class="rel">${what} <span class="muted">(${int(g.rows.length)})</span></li>`;
+      for (const { e, other } of g.rows.slice(0, 120)) {
+        const name = other.label + (e.label ? ` (${e.label})` : "");
+        const said = Object.keys(e.metadata || {}).map((x) => `${x.replace(/_/g, " ")} ${JSON.stringify(e.metadata[x])}`).join(", ");
+        const title = (g.dir === "→" ? `${n.label} ${g.rel || "→"} ${other.label}` : `${other.label} ${g.rel || "→"} ${n.label}`) + (said ? `: ${said}` : "");
+        h += row(other, g.dir, summary(e.metadata), title, name);
+      }
+      h += `</ul>`;
+      if (g.rows.length > 120) h += `<p class="muted">and ${int(g.rows.length - 120)} more</p>`;
+    }
+    return h;
+  }
+  function genOverviewHtml() {
+    let h = `<h2>${esc(TITLE)}</h2><div class="chips"><span class="chip">JSON Graph</span>${S.private && !DATA.public ? `<span class="chip">Private</span>` : ""}</div>`;
+    if (G.label && G.label !== TITLE) h += `<p class="muted">${esc(G.label)}</p>`;
+    h += `<dl class="facts"><dt>Nodes</dt><dd>${int(nodes.length)}</dd><dt>Ties</dt><dd>${int(edges.length)}</dd>`;
+    if (G.type) h += `<dt>Type</dt><dd>${esc(G.type)}</dd>`;
+    if (G.id) h += `<dt>Its id</dt><dd class="mono">${esc(G.id)}</dd>`;
+    h += `<dt>Directed</dt><dd>${DIRECTED ? "yes" : "no"}</dd></dl>`;
+    if (G.metadata && Object.keys(G.metadata).length) h += `<h3>About it</h3>${metaHtml(G.metadata)}`;
+    h += `<h3>Kinds</h3><ul class="rows">`;
+    for (const k of KINDS) h += `<li class="kind">${swatch(k)}<span>${esc(kindLabel(k.name))}</span><span class="amt">${int(k.count)}</span></li>`;
+    h += `</ul>`;
+    const top = nodes.slice().sort((a, b) => degree(b) - degree(a) || a.label.localeCompare(b.label)).slice(0, 15);
+    if (top.length) {
+      h += `<h3>Most tied</h3><ul class="rows">`;
+      for (const n of top) h += row(n, "", `${int(degree(n))} ties`, `${n.label} (${kindLabel(n.kindName)})`);
+      h += `</ul>`;
+    }
+    const rels = new Map();
+    for (const e of edges) rels.set(e.relation || "", (rels.get(e.relation || "") || 0) + 1);
+    h += `<h3>Relations</h3><dl class="facts">`;
+    for (const [r, c] of [...rels].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))) h += `<dt>${r ? esc(r) : `<span class="muted">none named</span>`}</dt><dd>${int(c)}</dd>`;
+    h += `</dl><p class="muted">Each dot is a node, sized by its ties. The three rarest kinds are in colour; the rest are told apart by shape. Pick one to walk its ties.</p>`;
+    return h + versionHtml();
+  }
+  function renderDetails() {
+    const n = state.pick;
+    if (GEN) { details.innerHTML = n ? itemHtml(n) : genOverviewHtml(); return; }
+    if (!n) { details.innerHTML = ZEN ? zenOverviewHtml() : overviewHtml(); return; }
+    if (n.kind === "state") { details.innerHTML = stateHtml(n); return; }
+    const sent = n.outs.filter((e) => e.t !== n), got = n.ins.filter((e) => e.s !== n);
+    const ties = new Map();
+    for (const e of sent) { const t = ties.get(e.t) || { out: 0n, inn: 0n, c: 0 }; t.out += BigInt(e.total); t.c += e.count; ties.set(e.t, t); }
+    for (const e of got) { const t = ties.get(e.s) || { out: 0n, inn: 0n, c: 0 }; t.inn += BigInt(e.total); t.c += e.count; ties.set(e.s, t); }
+    const list = [...ties].sort((a, b) => { const x = a[1].out + a[1].inn, y = b[1].out + b[1].inn; return x < y ? 1 : x > y ? -1 : 0; });
+    const link = explorer(n.id);
+    let h = `<h2>${esc(n.label)}</h2>${kindChips(n)}<div class="addr">${esc(addrOf(n.id))}</div>`;
+    if (link) h += `<p><a href="${esc(link)}" target="_blank" rel="noopener">View on the explorer ↗</a></p>`;
+    h += `<dl class="facts">`;
+    if (n.balance != null) h += `<dt>Balance</dt><dd>${esc(amount(n.balance))}</dd><dt>Share</dt><dd>${pct(n.share)}</dd>`;
+    else if (n.kind !== "token") h += `<dt>Balance</dt><dd class="muted">not fetched</dd>`;
+    const moves = (list) => { const c = list.reduce((a, e) => a + e.count, 0); return `${esc(amount(sum(list)))} <span class="muted">in ${int(c)} transfer${c === 1 ? "" : "s"}</span>`; };
+    if (sent.length || got.length) h += `<dt>Sent</dt><dd>${sent.length ? moves(sent) : "nothing"}</dd><dt>Received</dt><dd>${got.length ? moves(got) : "nothing"}</dd>`;
+    else h += `<dt>Transfers</dt><dd class="muted">none among the ${int((S.transfers || {}).count || 0)} fetched</dd>`;
+    const times = [...sent, ...got];
+    if (times.length) {
+      const first = times.reduce((a, e) => (e.first < a ? e.first : a), times[0].first), last = times.reduce((a, e) => (e.last > a ? e.last : a), times[0].last);
+      h += `<dt>Seen</dt><dd>${esc(first.replace("T", " ").replace("Z", ""))}${first !== last ? " to " + esc(last.slice(11, 19)) : ""} UTC</dd>`;
+    }
+    h += `</dl>`;
+    if (list.length) {
+      h += `<h3>Moved with ${int(list.length)} account${list.length === 1 ? "" : "s"}</h3><ul class="rows">`;
+      for (const [m, t] of list.slice(0, 80)) {
+        const dir = t.out && t.inn ? "⇄" : t.out ? "→" : "←";
+        const amt = t.out && t.inn ? `${units((t.out).toString())} / ${units((t.inn).toString())}` : units((t.out || t.inn).toString());
+        h += row(m, dir, amt, `${m.label}: ${t.c} transfer${t.c === 1 ? "" : "s"}${t.out ? ", sent " + amount(t.out.toString()) : ""}${t.inn ? ", received " + amount(t.inn.toString()) : ""}`);
+      }
+      h += `</ul>`;
+      if (list.length > 80) h += `<p class="muted">and ${int(list.length - 80)} more</p>`;
+    }
+    details.innerHTML = h;
+  }
+  function overviewHtml() {
+    const tx = S.transfers || {}, ho = S.holders || {};
+    let h = `<h2>${esc(T.name || T.symbol || "Graph")}${T.symbol && T.name ? ` <span class="muted">(${esc(T.symbol)})</span>` : ""}</h2>`;
+    h += `<div class="chips"><span class="chip">${esc(S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "")}</span><span class="chip">ERC-20</span></div>`;
+    if (T.address) h += `<div class="addr">${esc(addrOf(T.address))}</div>`;
+    h += `<dl class="facts">`;
+    if (T.supply != null) h += `<dt>Supply</dt><dd>${esc(amount(T.supply))}</dd>`;
+    h += `<dt>Holders shown</dt><dd>${int(ho.count || 0)}${ho.total ? ` of ${int(ho.total)}` : ""}</dd>`;
+    h += `<dt>Transfers</dt><dd>${int(tx.count || 0)}${tx.zero ? ` <span class="muted">(${int(tx.zero)} of zero left out)</span>` : ""}</dd>`;
+    if (tx.first_block != null) h += `<dt>Blocks</dt><dd>${int(tx.first_block)} to ${int(tx.last_block)}</dd>`;
+    h += `</dl>`;
+    if (ho.basis === "seen") h += `<p class="muted">On Base the holders are the largest balances among the accounts in these transfers, not the token's own top holders: Base's explorer API refuses plain clients, so this graph was read from the chain itself.</p>`;
+    const top = nodes.filter((n) => n.share != null && n.kind !== "token").sort((a, b) => b.share - a.share).slice(0, 15);
+    if (top.length) {
+      h += `<h3>Largest holders</h3><ul class="rows">`;
+      top.forEach((n, i) => { h += row(n, String(i + 1), pct(n.share)); });
+      h += `</ul>`;
+    }
+    return h + versionHtml();
+  }
+  // Irie's zen with nothing picked: what it is, every change newest first, and where its head went.
+  function zenOverviewHtml() {
+    const hist = [];
+    for (const n of nodes) for (const v of n.versions || []) hist.push({ v, n });
+    hist.sort((a, b) => (a.v.created < b.v.created ? 1 : a.v.created > b.v.created ? -1 : 0));
+    let h = `<h2>Your zen</h2><div class="chips"><span class="chip">Irie</span><span class="chip">Private</span></div>`;
+    h += `<dl class="facts"><dt>Versions</dt><dd>${int(S.versions || hist.length)}</dd><dt>Zens</dt><dd>${int(nodes.length)}</dd>`;
+    if (S.first) h += `<dt>Since</dt><dd>${esc(when(S.first))}</dd>`;
+    if (nowNode) h += `<dt>Now</dt><dd>${esc(nowNode.label)}<br><span class="muted">since ${esc(when(S.since))}</span></dd>`;
+    h += `</dl><p class="muted">Each zen you have had is a dot, sized by how long you kept it. Each change is a line from the zen before it. Read from Irie's export, it stays on this Mac.</p>`;
+    h += `<h3>Changes</h3><ul class="rows">`;
+    for (const { v, n } of hist.slice(0, 80)) h += row(n, "", when(v.created).slice(0, 10), `${v.why} (to “${n.label}”)`, v.why);
+    h += `</ul>`;
+    if (hist.length > 80) h += `<p class="muted">and ${int(hist.length - 80)} earlier</p>`;
+    const out = DATA.outside || [];
+    h += `<h3>Zen's newest version on-chain</h3>`;
+    if (!out.length) h += `<p class="muted">Not yet. This puts its hash, and nothing else, on Base Sepolia, the test network:</p><div class="addr">mycylic anchor ${esc(S.head || "")}</div>`;
+    else {
+      h += `<ul class="rows">`;
+      for (const a of out) h += `<li><a class="mono" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.network)} · its hash · ${esc(shortHash(a.head))} ↗</a></li>`;
+      h += `</ul>`;
+    }
+    return h + versionHtml();
+  }
+  // This version of the graph itself, wherever it came from.
+  function versionHtml() {
+    let h = `<h3>This version</h3><dl class="facts"><dt>Hash</dt><dd class="mono" title="${esc(DATA.hash)}">${esc(shortHash(DATA.hash))}</dd>`;
+    h += `<dt>Made</dt><dd>${esc((V.created || "").replace("T", " ").replace("Z", " UTC"))}</dd>`;
+    h += `<dt>Parent</dt><dd class="mono" title="${esc(V.parent || "")}">${V.parent ? esc(shortHash(V.parent)) : "none"}</dd>`;
+    h += `<dt>Nodes, edges</dt><dd>${int(nodes.length)}, ${int(edges.length)}</dd></dl>`;
+    const anchors = DATA.anchors || [];
+    h += `<h3>On-chain</h3>`;
+    if (!anchors.length) h += DATA.public
+      ? `<p class="muted">Not on-chain.</p>`
+      : S.private
+      ? `<p class="muted">Not yet, and only ever as its hash: it is private. <span class="mono">mycylic publish --hash-only${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts its hash on Base Sepolia.</p>`
+      : `<p class="muted">Not yet. <span class="mono">mycylic publish${DATA.ref ? " " + esc(DATA.ref) : ""}</span> puts it on Base Sepolia, the test network.</p>`;
+    else {
+      h += `<ul class="rows">`;
+      for (const a of anchors) h += `<li><a class="mono" href="${esc(a.url)}" target="_blank" rel="noopener">${esc(a.network)} · ${esc(a.mode)} · ${esc(shortHash(a.head))} ↗</a></li>`;
+      h += `</ul>`;
+    }
+    const hist = DATA.history || [];
+    if (hist.length > 1) {
+      h += `<h3>Versions</h3><ul class="rows">`;
+      for (const v of hist) {
+        const label = `${shortHash(v.hash)} · ${(v.created || "").slice(0, 16).replace("T", " ")} · ${int(v.nodes)} nodes`;
+        // What it changed from the version before, when the store holds that one.
+        const what = v.changes ? `<span class="what">${esc(v.changes)}</span>` : "";
+        h += v.hash === DATA.hash ? `<li class="muted">${esc(label)} (this)${what}</li>` : DATA.served ? `<li><a href="/v/${esc(v.hash)}">${esc(label)}</a>${what}</li>` : `<li class="muted">${esc(label)}${what}</li>`;
+      }
+      h += `</ul>`;
+    }
+    return h;
+  }
+  details.addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b && byId.has(b.dataset.id)) select(byId.get(b.dataset.id), { frame: true }); });
+  details.addEventListener("pointerover", (e) => { const b = e.target.closest("[data-id]"); const n = b ? byId.get(b.dataset.id) : null; if (n !== state.listHover) { state.listHover = n || null; redraw(); } });
+  details.addEventListener("pointerleave", () => { if (state.listHover) { state.listHover = null; redraw(); } });
+
+  // ---------- the trail: back and forward through what you looked at ----------
+  const trail = { list: [], at: -1 };
+  const trailEl = $("#trail");
+  let booted = false, rememberQueued = false;
+  const entryNow = () => ({ id: state.pick ? state.pick.id : null });
+  const sameEntry = (a, b) => !!a && !!b && (a.id || null) === (b.id || null);
+  const hashOf = (en) => (en.id ? "#n=" + encodeURIComponent(en.id) : location.pathname + location.search);
+  function parseHash() {
+    const m = /^#n=(.+)$/.exec(location.hash);
+    if (!m) return null;
+    const id = decodeURIComponent(m[1]);
+    return byId.has(id) ? { id } : null;
+  }
+  function remember() {
+    if (!booted || rememberQueued) return;
+    rememberQueued = true;
+    queueMicrotask(() => {
+      rememberQueued = false;
+      const en = entryNow();
+      if (sameEntry(en, trail.list[trail.at])) return;
+      trail.list.splice(trail.at + 1);
+      trail.list.push(en);
+      if (trail.list.length > 60) trail.list.shift();
+      trail.at = trail.list.length - 1;
+      try { history.pushState({ trail: trail.at }, "", hashOf(en)); } catch (e) { /* the trail still works in the page */ }
+      drawTrail();
+      saveSoon();
+    });
+  }
+  function restoreEntry(en) { select(en.id ? byId.get(en.id) || null : null, { restoring: true }); }
+  function goTrail(i) {
+    if (i < 0 || i >= trail.list.length) return;
+    trail.at = i;
+    restoreEntry(trail.list[i]);
+    drawTrail();
+    saveSoon();
+  }
+  function stepTrail(d) { try { history.go(d); } catch (e) { goTrail(trail.at + d); } }
+  window.addEventListener("popstate", (e) => {
+    const st = e.state || {};
+    if (typeof st.trail === "number" && trail.list[st.trail]) goTrail(st.trail);
+    else { const en = parseHash() || { id: null }; trail.list.splice(trail.at + 1); trail.list.push(en); trail.at = trail.list.length - 1; restoreEntry(en); drawTrail(); }
+  });
+  const entryLabel = (en) => (en.id ? (byId.get(en.id) || {}).label || "?" : "Overview");
+  function drawTrail() {
+    const back = trail.at > 0, fwd = trail.at < trail.list.length - 1;
+    const from = Math.max(0, trail.at - 3);
+    const crumbs = trail.list.slice(from, trail.at + 1).map((en, j) => {
+      const i = from + j;
+      return i === trail.at ? `<li aria-current="step">${esc(entryLabel(en))}</li>` : `<li><button type="button" data-go="${i}" title="Back to ${esc(entryLabel(en))}">${esc(entryLabel(en))}</button></li>`;
+    }).join("");
+    trailEl.innerHTML = `<button type="button" class="t-btn" data-step="-1" ${back ? "" : "disabled"} aria-label="Back" title="Back (⌘[)"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M6.5 1.5 3 5l3.5 3.5"/></svg></button><button type="button" class="t-btn" data-step="1" ${fwd ? "" : "disabled"} aria-label="Forward" title="Forward (⌘])"><svg viewBox="0 0 10 10" aria-hidden="true"><path d="M3.5 1.5 7 5 3.5 8.5"/></svg></button><ol class="crumbs">${crumbs}</ol>`;
+    trailEl.hidden = trail.list.length < 2;
+  }
+  trailEl.addEventListener("click", (e) => {
+    const s = e.target.closest("[data-step]");
+    if (s && !s.disabled) { stepTrail(+s.dataset.step); return; }
+    const g = e.target.closest("[data-go]");
+    if (g) stepTrail(+g.dataset.go - trail.at);
+  });
+
+  // ---------- what survives a reload: camera, moved dots, the trail (this tab only) ----------
+  const UIKEY = "mycylic:" + (DATA.hash || "");
+  const moved = {};
+  let saveT = 0;
+  function saveSoon() { if (!booted) return; clearTimeout(saveT); saveT = setTimeout(saveUi, 250); }
+  function saveUi() {
+    if (!booted) return;
+    try { sessionStorage.setItem(UIKEY, JSON.stringify({ tf, touched: !!cam.touched, moved, trail })); } catch (e) { /* no storage here */ }
+  }
+  function loadUi() { try { return JSON.parse(sessionStorage.getItem(UIKEY) || "null"); } catch (e) { return null; } }
+  window.addEventListener("pagehide", saveUi);
+
+  // ---------- finding ----------
+  const find = $("#find"), results = $("#results");
+  let found = [], active = 0;
+  function search() {
+    const q = find.value.trim().toLowerCase();
+    const said = (n) => (n.versions || []).some((v) => v.why.toLowerCase().includes(q)) || (GEN && (n.kindName.toLowerCase().includes(q) || n.id.toLowerCase().includes(q)));
+    found = !q ? [] : nodes.filter((n) => n.label.toLowerCase().includes(q) || addrOf(n.id).includes(q) || said(n)).sort((a, b) => (b.share || 0) - (a.share || 0) || (GEN ? (b.label.toLowerCase().startsWith(q) ? 1 : 0) - (a.label.toLowerCase().startsWith(q) ? 1 : 0) || degree(b) - degree(a) : 0) || a.label.localeCompare(b.label)).slice(0, 8);
+    active = 0;
+    drawResults();
+  }
+  function drawResults() {
+    results.innerHTML = found.map((n, i) => `<button type="button" role="option" data-i="${i}" aria-selected="${i === active}"><span>${esc(n.label)}</span><small>${GEN ? esc(kindLabel(n.kindName)) : esc(addrOf(n.id).slice(0, 8)) + "…"}</small></button>`).join("") || (find.value.trim() ? `<div class="muted" style="padding:6px 8px">Nothing here by that name</div>` : "");
+    results.hidden = !find.value.trim();
+    find.setAttribute("aria-expanded", String(!results.hidden));
+  }
+  function choose(i) {
+    const n = found[i];
+    if (!n) return;
+    find.value = "";
+    drawResults();
+    find.blur();
+    select(n, { frame: true });
+    canvas.focus({ preventScroll: true });
+  }
+  find.addEventListener("input", search);
+  find.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); active = clamp(active + (e.key === "ArrowDown" ? 1 : -1), 0, Math.max(0, found.length - 1)); drawResults(); }
+    else if (e.key === "Enter") { e.preventDefault(); choose(active); }
+    else if (e.key === "Escape") { find.value = ""; drawResults(); find.blur(); }
+  });
+  results.addEventListener("pointerdown", (e) => { const b = e.target.closest("[data-i]"); if (b) { e.preventDefault(); choose(+b.dataset.i); } });
+
+  // ---------- keys ----------
+  const keysEl = $("#keys");
+  function toggleKeys(on) {
+    keysEl.hidden = on === undefined ? !keysEl.hidden : !on;
+    for (const b of document.querySelectorAll("[data-keys]")) b.setAttribute("aria-expanded", String(!keysEl.hidden));
+  }
+  document.addEventListener("click", (e) => {
+    if (e.target.closest("[data-keys]")) { toggleKeys(); return; }
+    if (!keysEl.hidden && !e.target.closest("#keys")) toggleKeys(false);
+  });
+  const typingIn = (t) => !!t && (/^(INPUT|SELECT|TEXTAREA)$/.test(t.tagName) || t.isContentEditable);
+  document.addEventListener("keydown", (e) => {
+    if (typingIn(document.activeElement)) return;
+    if (e.metaKey && !e.altKey && !e.shiftKey && (e.key === "[" || e.key === "]" || e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      stepTrail(e.key === "[" || e.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const [W, H] = cam.size();
+    if (ARROWS[e.key]) {
+      e.preventDefault();
+      const [dx, dy] = ARROWS[e.key];
+      if (e.shiftKey || !state.pick) { cam.panBy(-dx * 90, -dy * 90); return; }
+      const p = state.pick;
+      const next = stepToward(p, neighbours(p), dx, dy) || stepToward(p, nodes, dx, dy);
+      if (next) { select(next); keepInView(next); }
+      return;
+    }
+    if (e.key === "+" || e.key === "=") { e.preventDefault(); cam.zoomAt(W / 2, H / 2, tf.k * 1.6, true); }
+    else if (e.key === "-" || e.key === "_") { e.preventDefault(); cam.zoomAt(W / 2, H / 2, tf.k / 1.6, true); }
+    else if (e.key === "0") { e.preventDefault(); fit(); }
+    else if (e.key === "Enter" && state.pick) { e.preventDefault(); frame(state.pick); }
+    else if (e.key === "Escape") { if (!keysEl.hidden) toggleKeys(false); else if (state.pick) select(null); }
+    else if (e.key === "?") { e.preventDefault(); toggleKeys(); }
+    else if (e.key === "/") { e.preventDefault(); find.focus(); find.select(); }
+  });
+  function keepInView(n) {
+    const [W, H] = cam.size(), x = n.x * tf.k + tf.x, y = n.y * tf.k + tf.y, m = 60;
+    if (x < m || y < m || x > W - m || y > H - m) cam.go({ k: tf.k, x: W / 2 - n.x * tf.k, y: H / 2 - n.y * tf.k });
+  }
+  $("#zoom-in").addEventListener("click", () => { const [W, H] = cam.size(); cam.zoomAt(W / 2, H / 2, tf.k * 1.6, true); });
+  $("#zoom-out").addEventListener("click", () => { const [W, H] = cam.size(); cam.zoomAt(W / 2, H / 2, tf.k / 1.6, true); });
+  $("#fit").addEventListener("click", () => fit());
+
+  // ---------- the map's hands ----------
+  navigate(canvas, {
+    pick: (p) => pickAt(p.x, p.y),
+    tap: (n) => { if (n || state.pick) select(n || null); },
+    doubleTap: (n, p) => { if (n) { select(n); frame(n); } else cam.zoomAt(p.x, p.y, tf.k * 2, true); },
+    hover: (n, p) => hoverNode(n, p),
+    leave: () => hoverNode(null),
+    drag: {
+      start: (n) => { n.x0 = n.x; n.y0 = n.y; return true; },
+      move: (n, dx, dy) => { n.x = n.x0 + dx / tf.k; n.y = n.y0 + dy / tf.k; redraw(); },
+      end: (n, didMove) => { if (didMove) { moved[n.id] = [n.x, n.y]; saveSoon(); } },
+    },
+  });
+  let size = [0, 0];
+  new ResizeObserver(() => {
+    const [W, H] = cam.size();
+    if (size[0] && laidOut) tf = { k: tf.k, x: tf.x + (W - size[0]) / 2, y: tf.y + (H - size[1]) / 2 }; // keep the view
+    size = [W, H];
+    redraw();
+  }).observe(canvas);
+  darkMq.addEventListener("change", () => { readColors(); redraw(); });
+
+  // ---------- start ----------
+  let laidOut = false, readyFn;
+  const ready = new Promise((r) => { readyFn = r; });
+  function zenHeader() {
+    $("#title").innerHTML = `<b>Your zen</b> · Irie · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = "Your zen · Mycylic";
+    const badge = $("#badge"), o = (DATA.outside || [])[0], a = (DATA.anchors || [])[0];
+    if (o) { badge.textContent = `Head on ${o.network}`; badge.href = o.url; badge.classList.add("on"); badge.title = "Its hash, and nothing else: open its transaction"; }
+    else if (a) { badge.textContent = `Hash on ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else { badge.textContent = "Private · not on-chain"; badge.removeAttribute("href"); badge.title = `mycylic anchor ${S.head || ""}`; }
+    $("#note").textContent = `${int(nodes.length)} zens · ${int(S.versions || 0)} versions`;
+    $(".legend").innerHTML = `<li><i class="k-address"></i>A zen you had</li><li><i class="k-token"></i>Your zen now</li><li><i class="k-pick"></i>Picked</li>`;
+    find.placeholder = "Find a zen by what changed";
+    find.setAttribute("aria-label", find.placeholder);
+    canvas.setAttribute("aria-label", `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
+    for (const dd of document.querySelectorAll("#keys dd")) {
+      dd.textContent = dd.textContent.replace("an address or name", "a zen by what changed").replace("account's transfers", "zen's changes").replace(/an account/g, "a zen").replace(/that account/g, "that zen");
+    }
+  }
+  function genHeader() {
+    $("#title").innerHTML = `<b>${esc(TITLE)}</b> · JSON Graph · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = `${TITLE} · Mycylic`;
+    const badge = $("#badge"), a = (DATA.anchors || [])[0];
+    if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else if (DATA.public) { badge.textContent = "Not on-chain"; badge.removeAttribute("href"); badge.title = ""; }
+    else { badge.textContent = S.private ? "Private · not on-chain" : "Not on-chain yet"; badge.removeAttribute("href"); badge.title = S.private ? "Only its hash may ever go on-chain" : "Not on-chain yet"; }
+    $("#note").textContent = `${int(nodes.length)} nodes · ${int(edges.length)} ties`;
+    const shown = KINDS.filter((k) => !k.other), others = KINDS.filter((k) => k.other);
+    $(".legend").innerHTML = shown.map((k) => `<li><i class="kc${k.colour} ks-${k.shape}"></i>${esc(kindLabel(k.name))}</li>`).join("")
+      + (others.length ? `<li><i class="kc0"></i>${others.length === 1 ? esc(kindLabel(others[0].name)) : `${int(others.length)} other kinds`}</li>` : "")
+      + `<li><i class="k-pick"></i>Picked</li>`;
+    find.placeholder = "Find a node by name or kind";
+    find.setAttribute("aria-label", find.placeholder);
+    canvas.setAttribute("aria-label", `${WHAT.graph}. Arrow keys step between connected ${WHAT.many}.`);
+    for (const dd of document.querySelectorAll("#keys dd")) {
+      dd.textContent = dd.textContent.replace("an address or name", "a node by name or kind").replace("account's transfers", "node's ties").replace(/an account/g, "a node").replace(/that account/g, "that node");
+    }
+  }
+  function header() {
+    if (ZEN) return zenHeader();
+    if (GEN) return genHeader();
+    const chain = S.chain === "eth" ? "Ethereum" : S.chain === "base" ? "Base" : S.chain || "";
+    $("#title").innerHTML = `<b>${esc(T.symbol || T.name || "Graph")}</b> on ${esc(chain)} · ${esc(shortHash(DATA.hash))}${DATA.ref ? " · " + esc(DATA.ref) : ""}`;
+    document.title = `${T.symbol || "Graph"} on ${chain} · Mycylic`;
+    const badge = $("#badge"), a = (DATA.anchors || [])[0];
+    if (a) { badge.textContent = a.mode === "hash-only" ? `Hash on ${a.network}` : `On-chain · ${a.network}`; badge.href = a.url; badge.classList.add("on"); badge.title = "Open its transaction"; }
+    else { badge.textContent = DATA.public ? "Not on-chain" : "Not on-chain yet"; badge.removeAttribute("href"); badge.title = DATA.public ? "" : DATA.ref ? `mycylic publish ${DATA.ref}` : "mycylic publish"; }
+    const tx = S.transfers || {};
+    $("#note").textContent = `${int(nodes.length)} accounts · ${int(edges.length)} ties from ${int(tx.count || 0)} transfers`;
+  }
+  // A page for the web (`mycylic view --out FILE --public`): its mark links to Mycylic's home.
+  function markHome() {
+    const mark = $(".mark");
+    if (!DATA.public || !DATA.home || !mark) return;
+    const a = document.createElement("a");
+    a.className = "mark";
+    a.href = DATA.home;
+    a.rel = "noopener";
+    a.textContent = mark.textContent;
+    a.title = "Mycylic: make, walk and see graphs";
+    mark.replaceWith(a);
+  }
+  function boot() {
+    readColors();
+    markHome();
+    header();
+    renderDetails();
+    const saved = loadUi();
+    const busy = $("#busy");
+    const steps = layoutSteps();
+    const finish = () => {
+      laidOut = true;
+      busy.hidden = true;
+      if (saved && saved.moved) for (const id in saved.moved) { const n = byId.get(id), p = saved.moved[id]; if (n && Array.isArray(p)) { n.x = p[0]; n.y = p[1]; moved[id] = p; } }
+      if (saved && saved.trail && Array.isArray(saved.trail.list) && saved.trail.list.length) { trail.list = saved.trail.list.filter((en) => !en.id || byId.has(en.id)); trail.at = clamp(saved.trail.at | 0, 0, Math.max(0, trail.list.length - 1)); }
+      if (saved && saved.tf && saved.touched && isFinite(saved.tf.k)) { tf = saved.tf; cam.touched = now(); } else fit({ instant: true });
+      const start = parseHash();
+      if (start) select(byId.get(start.id), { restoring: true });
+      const here = entryNow();
+      if (!sameEntry(trail.list[trail.at], here)) { trail.list = [here]; trail.at = 0; }
+      try { history.replaceState({ ...(history.state || {}), trail: trail.at }, "", hashOf(here)); } catch (e) { /* the address can't change here */ }
+      booted = true;
+      drawTrail();
+      size = cam.size();
+      draw();
+      readyFn();
+    };
+    // Lay out in slices of a few milliseconds, so the page stays live; most graphs finish at once.
+    const t0 = now();
+    const slice = () => {
+      const s0 = now();
+      while (now() - s0 < 12) { if (steps.next().done) { finish(); return; } }
+      if (now() - t0 > 150) { busy.hidden = false; busy.textContent = `Laying out ${int(nodes.length)} ${WHAT.many}…`; }
+      setTimeout(slice, 0);
+    };
+    slice();
+  }
+  window.mycylic = {
+    ready,
+    state,
+    nodes,
+    byId,
+    camera: () => ({ ...tf }),
+    labels: () => labelsShown,
+    relations: () => relationsShown,
+    kinds: () => KINDS.map((k) => ({ ...k })),
+    drawNow: () => draw(),
+    screenOf: (id) => { const n = byId.get(id); return n ? { x: n.x * tf.k + tf.x, y: n.y * tf.k + tf.y } : null; },
+    neighbours: (id) => neighbours(byId.get(id)).map((n) => n.id),
+  };
+  boot();
+})();
+</script>
+</body>
+</html>
