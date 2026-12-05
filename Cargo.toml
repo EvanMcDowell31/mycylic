@@ -4,6 +4,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.89"
 description = "Graphs you make, traverse and see, with every version on a blockchain"
+license-file = "LICENSE"
+repository = "https://github.com/EvanMcDowell31/mycylic"
+homepage = "https://clinamenco.com/products/mycylic/"
 publish = false
 
 [dependencies]
